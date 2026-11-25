@@ -1,0 +1,78 @@
+# Third-party notices
+
+This repository is Eli Lipsitz's Game Bub firmware and FPGA framework with Florin's changes. Every component keeps its
+own copyright headers and license text; this page lists them in one place, with what was written by Florin.
+
+| Component | Where | Authors | License |
+| --- | --- | --- | --- |
+| Game Bub firmware, DFU firmware and scripts | `firmware/`, `fpga/scripts/`, `scripts/` (except Florin's scripts below) | Eli Lipsitz and Game Bub contributors | GPL-3.0-only (`LICENSE-GPL-V3`) |
+| Game Bub FPGA framework, platform and built-in cores (boot, Game Boy / Game Boy Color, Game Boy Advance) | `fpga/` (except the files listed here as other authors' or Florin's) | Eli Lipsitz and Game Bub contributors | CERN-OHL-S-2.0 (`LICENSE-CERN-OHL-S`) |
+| Audio decimator, audio rate adapter, DC blocker, low-priority memory mux, `BUFG` / `PLL` wrappers; the SDRAM controller's `readCaptureFalling` option | `fpga/src/main/scala/lib/audio/AudioDecimator.scala`, `AudioRateAdapter.scala`, `AudioDcBlocker.scala`, `lib/mem/PipelineMemoryLowPriorityMux.scala`, `xilinx/BUFG.scala`, `xilinx/PLL.scala`, `lib/mem/sdram/BurstSdramController.scala` | minuitfranck, from his Mega Drive port for the Game Bub | CERN-OHL-S-2.0, as part of the framework |
+| Line buffer and line read cache, `BUFGCE` wrapper, byte-port bridge, SRAM host adapter; the options `fair` / `handover` (`MemoryArbiter`), `registeredOutputs` / `handover` (`AsyncSramController`), `safeWrites` (`PipelineMemoryBurstCdc`), `passThroughUntilLoaded` (`ColorCorrection`), `prechargeAll` (`BurstSdramController`) | `fpga/src/main/scala/lib/mem/cache/LineBuffer.scala`, `LineReadCache.scala`, `xilinx/BUFGCE.scala`, `lib/mem/sram/BytePortBridge.scala`, `SramHostAdapter.scala`, and the modules named | Jeremy O'Brien (neutralinsomniac), from his SNES port for the Game Bub (the bridge and the adapter through minuitfranck's NES port) | CERN-OHL-S-2.0, as part of the framework |
+| `VideoV0.framePeriodSlow` and the ILI9488 driver's slow line (50 Hz pictures on the rev2 LCD) | `fpga/src/main/scala/net/gamebub/framework/interface/VideoV0.scala`, `platform/handheld/display/ILI9488.scala` | minuitfranck, from his NES port for the Game Bub | CERN-OHL-S-2.0, as part of the framework |
+| HDMI transmitter (Eli Lipsitz's fork of hdl-util/hdmi; a submodule upstream, included as files) | `fpga/verilog/hdmi/` | Sameer Puri and contributors | MIT or Apache-2.0 (`fpga/verilog/hdmi/LICENSE-MIT`, `LICENSE-APACHE`) |
+| Ark Pixel Font (the firmware's UI font, 12 px proportional, regular and bold) | `firmware/handheld/res/fonts/` | TakWolf (https://github.com/TakWolf/ark-pixel-font) | SIL Open Font License 1.1 (`firmware/handheld/res/fonts/LICENSE-OFL`) |
+| PicoRV32 (the boot design's soft CPU) | `fpga/verilog/picorv32.v` | Claire Xenia Wolf | ISC |
+| Mill launchers | `fpga/mill`, `fpga/mill.bat` | The Mill project (com-lihaoyi/mill 1.1.7) | MIT |
+| Chisel, Mill, firtool, ESP-IDF and the Rust crates | build time only, not in this repository | their projects | Apache-2.0, MIT and others |
+
+## The Saturn core (`fpga/vendor/saturn_mister/`)
+
+`rtl/` and `Saturn.sv` are [Saturn_MiSTer](https://github.com/MiSTer-devel/Saturn_MiSTer) at commit `964714a`,
+unchanged: the Saturn core by srg320 and the MiSTer contributors.
+
+**Saturn_MiSTer has no license file.** Some of its files carry their own notice (listed below); most carry none, and
+that includes the SH-2 / SH-1, SCU, SMPC, VDP1, VDP2, SCSP and CD block sources. They are their authors' work and are
+included here as the community distributes the MiSTer cores. If you are one of the authors and want something
+changed or removed, tell me.
+
+| Part | Where | Authors | License |
+| --- | --- | --- | --- |
+| FX68K (the sound CPU) | `rtl/FX68K/` | Jorge Cwik | GPL-3.0-or-later (notice in the files) |
+| MiSTer framework pieces kept with the sources (not built here) | `rtl/hps_ext.v`, `rtl/ddram.sv`, `rtl/pll.v`, `Saturn.sv` | Alexey Melnikov (Sorgelig) and the MiSTer contributors | GPL-2.0-or-later / GPL-3.0-or-later (notices in the files) |
+| ROM images built into the core: the CD block's program and the SMPC's | `rtl/cdb105m.mif`, `rtl/Saturn/SMPC/smpc.mif` and the other `.mif` files, as in Saturn_MiSTer; `gb169/init/cdb105m.hex` and `smpc.hex` are the same words in the format Vivado reads | their owners; distributed with Saturn_MiSTer | no license; not mine to license |
+
+The Vivado port and the Game Bub side are Florin's: `gb169/` (the compatibility primitives, the patched copies of
+Saturn_MiSTer files in `gb169/patched/`, which stay under their originals' terms, and the notes), `gb/` (the SDRAM
+schedule, the memory arbiter, the frame buffers in the SRAM, the CD drive served by the firmware, video, the top)
+and `fpga/src/main/scala/net/gamebub/core/saturnshell/`. GPL-3.0-or-later.
+
+No Saturn BIOS and no games are included.
+
+## Written by Florin
+
+GPL-2.0-or-later (`LICENSE-GPL-V2`, `LICENSE-GPL-V3`):
+
+- the disc images of the cores with a CD drive: `firmware/handheld/src/core/disc.rs`, `core/files_disc.rs`, the
+  host tests in `firmware/handheld/host_tests/disc/` and `scripts/rev2/saturn_mkdisc.py`; the UI host harness
+  `firmware/handheld/host_tests/ui/`; the direct Vivado flow `scripts/rev2/vivado_direct_build.tcl` and
+  `vivado_direct_impl.tcl`;
+
+- the firmware additions: `firmware/handheld/src/core/on_demand.rs` (on-demand core files: save states for the cores
+  on the SD card), `core/cheats.rs` (cheats from `.cht` files), `util/atomic_file.rs` (safe saves, `.bak`),
+  `util/localtime.rs` (time zone), `res/ui/theme.slint` (themes), `res/ui/components/scrolling_text.slint`. They are
+  part of a GPL-3.0-only program, so the firmware as a whole is GPL-3.0-only;
+- the Game Boy save-state walker `fpga/src/main/scala/net/gamebub/core/gameboy/GbSaveStateWalker.scala`, the Game Boy
+  test simulator `fpga/sim/test_main.cpp` and `scripts/rev2/gb_test_sim.sh`;
+- the LCD aspect scaler (used by cores on the SD card): `fpga/src/main/scala/platform/handheld/LcdAspectScaler.scala`,
+  `lib/video/PolyphaseScaler.scala`, `net/gamebub/framework/interface/VideoScalerV0.scala` and its wiring in
+  `HandheldTop.scala`, `fpga/src/test/scala/platform/handheld/LcdAspectScalerSpec.scala`;
+- `fpga/src/test/scala/lib/mem/sdram/BurstSdramControllerSpec.scala`;
+- the build scripts `scripts/rev2/make_vivado_bundle.py`, `pack_vivado_bundles.py`, `finish_bitstream.py`,
+  `make_system_data.sh`;
+- the "Retro Bub" logo (pixel art; the letters "e" and "Bub" keep the pixels of the original Game Bub logo's font):
+  `firmware/handheld/res/logo.png` and the two theme masks `logo-face.png`, `logo-shadow.png`, the boot design's
+  `fpga/src/main/resources/logo.png`, all generated by `scripts/rev2/make_logo.py`;
+- the rev2 drawing in the first-start tutorial, `firmware/handheld/res/device-rev2.png`, generated by
+  `scripts/rev2/make_device_rev2.py` (the sizes measured from Eli Lipsitz's rev2 case and board).
+
+Florin's changes to Eli Lipsitz's files (the Game Boy core fixes, the GBA Classic NES Series support, the firmware's
+`core/`, `ui/`, `bitstream/` and `device/` modules, `HandheldTop.scala`, `XpmFifoAsync.scala`, `build_core.py`, ...)
+are under those files' licenses.
+
+## Not included
+
+No BIOS (Game Boy / Game Boy Color / Game Boy Advance boot ROMs) and no games.
+
+"Game Bub" is Eli Lipsitz's project and trademark; this firmware is unofficial and uses neither the name nor the logo
+as its own.

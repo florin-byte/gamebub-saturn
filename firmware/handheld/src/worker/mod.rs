@@ -1,0 +1,207 @@
+//! Worker threads to do background blocking work.
+
+use std::path::PathBuf;
+use std::sync::{mpsc, OnceLock};
+
+use crate::core::CoreManager;
+use crate::device::drivers::fpga;
+use crate::device::Device;
+
+use crate::input::{GamepadId, InputManager, InputState};
+use crate::{kvs, ui};
+
+#[derive(Debug)]
+pub enum Message {
+    LinkStart,
+    LinkStop,
+    LinkMemory(&'static str),
+    /// An interrupt request from the FPGA
+    FpgaIrq(u32),
+    /// The headphone state has changed
+    HeadphoneState(bool),
+    /// The handheld has docked
+    DockBegin {
+        serial: u32,
+        #[allow(unused)]
+        hardware: u32,
+        firmware: String,
+    },
+    /// The handheld has undocked
+    DockEnd,
+    /// A gamepad connected
+    GamepadConnected { id: GamepadId, has_analog: bool },
+    /// A gamepad disconnected
+    GamepadDisconnected(GamepadId),
+    /// Gamepad input event
+    GamepadInput(GamepadId, InputState),
+
+    /// Run a cartridge
+    RunCartridge,
+    /// The idle timer has expired
+    IdleTimerExpired,
+    /// USB power changed: poll battery and charging state now
+    PowerRefresh,
+
+    /// Fetch the list of cores
+    FetchCoreList,
+    /// Start running a core (ID)
+    RunCore(String),
+    /// Exit the current core (or cancel loading). The sender is told when the game's memory
+    /// (save buffers, radio) is released, before the boot bitstream loads.
+    ExitCore(Option<mpsc::Sender<()>>),
+    /// Dual Core Link waiting room: play without the saves
+    SyncBlankSave,
+    /// Reset the current core
+    ResetCore,
+    /// A file was selected for the core (could be a directory).
+    CoreFileSelected(PathBuf),
+    /// Core file selection was cancelled.
+    CoreFileCancelled,
+    /// Core focus changed
+    CoreFocusChanged(bool),
+    /// Load core settings
+    CoreSettingsLoad,
+    /// Core setting changed
+    CoreSettingChanged { id: u16, value: u32 },
+    /// Load the Cheats page
+    CheatsLoad,
+    /// A cell of the Cheats page was pressed
+    CheatActivate(u16),
+    /// All cheats off
+    CheatsAllOff,
+    /// The Cheats page opened or closed (the game is darkened under it)
+    CheatsPageOpen(bool),
+}
+
+/// Send a message to the worker threads.
+pub fn send(message: Message) {
+    match SENDER.get() {
+        Some(sender) => sender.send(message).unwrap(),
+        None => log::error!("Dropping worker message {:?}", message),
+    }
+}
+
+/// Start the worker threadpool. Called once during system init. Panics if called twice.
+pub fn start() {
+    let (sender, receiver) = mpsc::channel::<Message>();
+    SENDER.set(sender).expect("Worker already initialized");
+
+    // TODO: look into reducing stack usage
+    std::thread::Builder::new()
+        .name("Worker".to_string())
+        .stack_size(16 * 1024)
+        .spawn(move || {
+            let mut last_link_poll = std::time::Instant::now();
+            loop {
+                match receiver.recv_timeout(std::time::Duration::from_millis(500)) {
+                    Ok(message) => {
+                        log::debug!("Dispatch {:?}", message);
+                        dispatch(message);
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+                if last_link_poll.elapsed() >= std::time::Duration::from_millis(500) {
+                    last_link_poll = std::time::Instant::now();
+                    crate::link::poll();
+                }
+            }
+        })
+        .unwrap();
+}
+
+static SENDER: OnceLock<mpsc::Sender<Message>> = OnceLock::new();
+
+fn dispatch(message: Message) {
+    match message {
+        Message::LinkStart => crate::link::start(),
+        Message::LinkStop => crate::link::stop(),
+        Message::LinkMemory(point) => crate::link::log_memory_now(point),
+        Message::FpgaIrq(irq_mask) => {
+            if (irq_mask & fpga::Irq::ModuleVblank.as_flag()) != 0 {
+                // Module vblank
+                if let Some(bitstream) = CoreManager::lock().current_bitstream() {
+                    bitstream.on_vblank_irq();
+                }
+            }
+            if (irq_mask & fpga::Irq::CoreRequest.as_flag()) != 0 {
+                CoreManager::lock().handle_core_request();
+            }
+        }
+        Message::HeadphoneState(has_headphones) => {
+            log::info!("Headphone detection: {}", has_headphones);
+            let mut device = Device::lock();
+            device.dac.set_headphones_enabled(has_headphones).unwrap();
+            device.dac.set_speakers_enabled(!has_headphones).unwrap();
+        }
+        Message::RunCartridge => {
+            let cart_type = {
+                let mut device = Device::lock();
+                device.get_cart_switch()
+            };
+            log::info!("Cart switch: {}", cart_type);
+
+            let core_id = if cart_type {
+                "Game-Bub.GB"
+            } else {
+                "Game-Bub.GBA"
+            };
+
+            CoreManager::lock().run_core(core_id, true);
+        }
+        Message::DockBegin {
+            serial, firmware, ..
+        } => {
+            ui::send(ui::Message::DockBegin {
+                serial: format!("{serial:08X}"),
+                firmware,
+            });
+
+            InputManager::lock().remove_all_gamepads();
+            Device::lock().set_docked(true).unwrap();
+        }
+        Message::DockEnd => {
+            ui::send(ui::Message::DockEnd);
+            InputManager::lock().remove_all_gamepads();
+            Device::lock().set_docked(false).unwrap();
+        }
+        Message::GamepadConnected { id, has_analog } => {
+            InputManager::lock().add_gamepad(id, has_analog);
+        }
+        Message::GamepadDisconnected(id) => {
+            InputManager::lock().remove_gamepad(id);
+        }
+        Message::GamepadInput(id, state) => {
+            InputManager::lock().update_gamepad(id, state);
+        }
+        Message::PowerRefresh => {
+            crate::power::PowerManager::lock().refresh();
+        }
+        Message::IdleTimerExpired => {
+            // If the idle timer expires during setup, just power off.
+            let setup_stage = kvs::keys::SETUP_STAGE.get().unwrap_or_default();
+            if setup_stage == 0 {
+                log::warn!("Idle during setup, powering off.");
+                Device::lock().power_off();
+            }
+        }
+        Message::FetchCoreList => CoreManager::lock().list_cores(),
+        Message::RunCore(id) => CoreManager::lock().run_core(&id, false),
+        Message::ExitCore(released) => CoreManager::lock().exit_core(released),
+        Message::SyncBlankSave => CoreManager::lock().sync_blank_save(),
+        Message::ResetCore => CoreManager::lock().reset_core(),
+        Message::CoreFileSelected(file) => CoreManager::lock().handle_file_selected(file),
+        Message::CoreFileCancelled => CoreManager::lock().cancel_file_select(),
+        Message::CoreFocusChanged(focused) => CoreManager::lock().focus_changed(focused),
+        Message::CoreSettingsLoad => CoreManager::lock().ui_load_settings(),
+        Message::CoreSettingChanged { id, value } => CoreManager::lock().setting_changed(id, value),
+        Message::CheatsLoad => CoreManager::lock().ui_load_cheats(),
+        Message::CheatActivate(id) => CoreManager::lock().cheat_activate(id),
+        Message::CheatsAllOff => CoreManager::lock().cheats_all_off(),
+        Message::CheatsPageOpen(open) => CoreManager::lock().cheats_page_open(open),
+        #[allow(unreachable_patterns)]
+        _ => {
+            log::warn!("Unhandled message: {:?}", message);
+        }
+    }
+}

@@ -1,0 +1,1 @@
+﻿Vendored for GB-185 (feasibility build only, not committed): MiSTer-devel/Saturn_MiSTer 964714a (rtl/, Saturn.sv emu top for reference). gb169/ = Vivado port layer from GB-183/GB-169: files.f, compat/, patched/, init/, saturn_synth_top.sv, NOTES.md. SH_core.sv will be refreshed after GB-184.

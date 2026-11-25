@@ -1,0 +1,160 @@
+{
+  "settings": [
+    {
+      "id": 10,
+      "label": "Next disc",
+      "address": "0xffffffff",
+      "type": "action",
+      "value": "0x0",
+      "next_disc": 0
+    },
+    {
+      "id": 0,
+      "label": "Region",
+      "address": "0x4",
+      "mask": "0xfffff8ff",
+      "type": "list",
+      "default": "0x700",
+      "items": [
+        {
+          "label": "Japan",
+          "value": "0x0"
+        },
+        {
+          "label": "Asia NTSC",
+          "value": "0x100"
+        },
+        {
+          "label": "North America",
+          "value": "0x200"
+        },
+        {
+          "label": "Brazil",
+          "value": "0x300"
+        },
+        {
+          "label": "Korea",
+          "value": "0x400"
+        },
+        {
+          "label": "Asia PAL",
+          "value": "0x500"
+        },
+        {
+          "label": "Europe",
+          "value": "0x600"
+        },
+        {
+          "label": "Auto",
+          "value": "0x700"
+        }
+      ]
+    },
+    {
+      "id": 1,
+      "label": "Cartridge",
+      "address": "0x4",
+      "mask": "0xffffc7ff",
+      "type": "list",
+      "default": "0x3000",
+      "items": [
+        {
+          "label": "DRAM 1M",
+          "value": "0x1000"
+        },
+        {
+          "label": "DRAM 4M",
+          "value": "0x1800"
+        },
+        {
+          "label": "DRAM 6M DEV",
+          "value": "0x2000"
+        },
+        {
+          "label": "Backup",
+          "value": "0x2800"
+        },
+        {
+          "label": "None",
+          "value": "0x3000"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "label": "Fast",
+      "address": "0x4",
+      "mask": "0xffffffef",
+      "type": "checkbox",
+      "default": "0x0",
+      "value": "0x10"
+    },
+    {
+      "id": 4,
+      "label": "Video timing",
+      "address": "0x4",
+      "mask": "0xfffffff7",
+      "type": "list",
+      "default": "0x8",
+      "items": [
+        {
+          "label": "Auto PAL / NTSC",
+          "value": "0x8"
+        },
+        {
+          "label": "Force 60 Hz",
+          "value": "0x0"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "label": "Blur VDP1 mesh",
+      "address": "0x4",
+      "mask": "0xffffffdf",
+      "type": "checkbox",
+      "default": "0x0",
+      "value": "0x20"
+    },
+    {
+      "id": 6,
+      "label": "Interlace: one field",
+      "address": "0x4",
+      "mask": "0xfffeffff",
+      "type": "checkbox",
+      "default": "0x0",
+      "value": "0x10000"
+    },
+    {
+      "id": 7,
+      "label": "Pad layout B (shoulders)",
+      "address": "0x4",
+      "mask": "0xfffdffff",
+      "type": "checkbox",
+      "default": "0x0",
+      "value": "0x20000"
+    },
+    {
+      "id": 8,
+      "label": "Scaler filter",
+      "address": "0x4",
+      "mask": "0xffff3fff",
+      "type": "list",
+      "default": "0x4000",
+      "items": [
+        {
+          "label": "Integer",
+          "value": "0x0"
+        },
+        {
+          "label": "Sharp Bilinear",
+          "value": "0x4000"
+        },
+        {
+          "label": "Bilinear",
+          "value": "0x8000"
+        }
+      ]
+    }
+  ]
+}

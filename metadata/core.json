@@ -1,0 +1,14 @@
+{
+  "min_firmware": "1.0.3",
+  "metadata": {
+    "id": "Retro-Bub.Saturn",
+    "name": "Sega Saturn",
+    "author": "MiSTer (Retro Bub port)"
+  },
+  "bitstreams": [
+    {
+      "target": "gamebub_rev2",
+      "filename": "saturn-gamebub_rev2.bit"
+    }
+  ]
+}

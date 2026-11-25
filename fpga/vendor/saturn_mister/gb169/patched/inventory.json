@@ -1,0 +1,131 @@
+{
+  "patched/rtl/SH/core/SH_core.sv": {
+    "outputs": [
+      "DBG_BREAK"
+    ],
+    "arrays": []
+  },
+  "patched/rtl/SH/SH7604/DMAC.sv": {
+    "outputs": [],
+    "arrays": [
+      "CH_EN",
+      "CH_AVAIL"
+    ]
+  },
+  "patched/rtl/SH/SH7604/WDT.sv": {
+    "outputs": [
+      "OVF"
+    ],
+    "arrays": []
+  },
+  "patched/rtl/SH/SH7034/DMAC.sv": {
+    "outputs": [],
+    "arrays": [
+      "CH_EN",
+      "CH_AVAIL"
+    ]
+  },
+  "patched/rtl/SH/SH7034/RAM.sv": {
+    "outputs": [
+      "DBG_CD_STATE",
+      "DBG_CD_FLAGS",
+      "DBG_CD_STATUS",
+      "DBG_CDD_RX_STAT",
+      "DBG_CDD_COMM0",
+      "DBG_CDD_COMM1",
+      "DBG_CDD_COMM11",
+      "DBG_7B0"
+    ],
+    "arrays": []
+  },
+  "patched/rtl/Saturn/SCU/DSP.sv": {
+    "outputs": [],
+    "arrays": [
+      "DATA_TRANS_CS"
+    ]
+  },
+  "patched/rtl/Saturn/SCU/SCU.sv": {
+    "outputs": [
+      "DBG_WAIT_CNT",
+      "DBG_BBUS_WAIT_CNT",
+      "DBG_CBUS_WAIT_CNT"
+    ],
+    "arrays": []
+  },
+  "patched/rtl/Saturn/VDP1/VDP1.sv": {
+    "outputs": [
+      "IRQ_N",
+      "VOUTO",
+      "FRAMES_DBG",
+      "START_DRAW_CNT",
+      "DBG_CMD_ADDR16",
+      "DBG_CMD_ADDR_LAST",
+      "DBG_CMD_CNT",
+      "DBG_CMD_WAIT_CNT",
+      "DBG_CMD_ADDR_ERR"
+    ],
+    "arrays": []
+  },
+  "patched/rtl/Saturn/VDP2/VDP2.sv": {
+    "outputs": [
+      "FBDO",
+      "FST_PRI0_DBG",
+      "FST_PRI1_DBG",
+      "FST_PRI2_DBG",
+      "FST_PRI3_DBG",
+      "FST_PRI4_DBG",
+      "FST_PRI5_DBG",
+      "VRAM_WRITE_PEND_CNT"
+    ],
+    "arrays": [
+      "WPSX",
+      "WPEX",
+      "LWE",
+      "WxSY",
+      "WxEY",
+      "NxW_EN",
+      "RxW_EN"
+    ]
+  },
+  "patched/rtl/Saturn/SCSP/SCSP.sv": {
+    "outputs": [
+      "DO",
+      "SCDO",
+      "ATTACK_DBG",
+      "DECAY1_DBG",
+      "DECAY2_DBG",
+      "RELEASE_DBG",
+      "KON_DBG",
+      "INPUTS_DBG",
+      "X_DBG",
+      "Y_DBG",
+      "B_DBG",
+      "MUL_DBG"
+    ],
+    "arrays": []
+  },
+  "patched/rtl/Saturn/CD/YGR019.sv": {
+    "outputs": [
+      "CD_SL",
+      "CD_SR",
+      "DBG_HEADER",
+      "ABUS_READ_CNT_DBG",
+      "ABUS_WAIT_CNT_DBG",
+      "DBG_CDD_CNT"
+    ],
+    "arrays": []
+  },
+  "patched/rtl/Saturn/CART.sv": {
+    "outputs": [
+      "MEM_A",
+      "MEM_DO",
+      "MEM_WE",
+      "MEM_RD"
+    ],
+    "arrays": []
+  },
+  "patched/rtl/SH/SH7604/BSC.sv": {
+    "outputs": [],
+    "arrays": []
+  }
+}
