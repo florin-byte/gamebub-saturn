@@ -28,6 +28,7 @@ Tested on my rev2, with Virtua Fighter Remix, Baku Baku Animal and Alien Trilogy
   CD audio tracks play.
 - Sound.
 - The internal backup memory (saves), kept in a file on the card.
+- The Saturn's clock is set from the console's clock every time the core starts.
 - NTSC and PAL games, each at its own speed.
 - Changing the disc from the menu (Next disc).
 
