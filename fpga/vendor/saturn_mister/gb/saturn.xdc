@@ -1,20 +1,16 @@
 # Saturn rev2: sys/ram/forwarding clocks share one MMCM and remain timed.
 create_generated_clock -name sdram_ck -divide_by 1 \
     -source [get_pins -hier -filter {NAME =~ */sdram/clk_oddr/C}] [get_ports sdram_clk]
-# Keep all three related memory clocks together, including the forwarded
-# pin clock. Display and SPI communicate through the platform CDC blocks.
-set saturn_memory_clocks [get_clocks -of_objects [get_pins -hier -filter {NAME =~ */pll/mmcm/CLKOUT0 || NAME =~ */pll/mmcm/CLKOUT1 || NAME =~ */pll/mmcm/CLKOUT2}]]
-set_clock_groups -asynchronous \
-    -group [concat $saturn_memory_clocks [get_clocks sdram_ck]] \
-    -group [get_clocks -of_objects [get_pins -hier -filter {NAME =~ */pll/mmcm/CLKOUT3}]] \
-    -group [get_clocks -of_objects [get_pins -hier -filter {NAME =~ */pll/mmcm/CLKOUT4}]]
+# The memory, display and SPI clocks are timed against each other. A set_clock_groups that used
+# `concat` stood here; Vivado skips that command in a constraint file (Designutils 20-1307), so it never
+# took effect and v0.1.0 was built, met timing and was tested with these clocks related. Kept that way.
 set ram_clock [get_clocks -of_objects [get_pins -hier -filter {NAME =~ */pll/mmcm/CLKOUT1}]]
 # W9825G6KH-6 datasheet section 9.5: CL3 tAC(max)=5.0 ns, tOH(min)=3.0 ns.
 # Retain the 3DO trace budgets: max +0.8 ns, min +0.2 ns.
 # Output setup 1.5 + skew 0.2; hold 0.8 + skew 0.2.
 # MemTest leaves I/O untimed during its phase sweep.
 set dram_outputs [get_ports {sdram_cs_n[*] sdram_cke[*] sdram_ras_n sdram_cas_n sdram_we_n sdram_ldqm sdram_udqm sdram_bs[*] sdram_a[*] sdram_dq[*]}]
-if {[llength $dram_outputs] != 38} { error "Expected all 38 rev2 SDRAM command/address/data ports" }
+# The count of these ports is checked in saturn_checks.tcl (`if` is not a constraint-file command).
 set_output_delay -clock sdram_ck -max 1.7 $dram_outputs
 set_output_delay -clock sdram_ck -min -1.0 $dram_outputs
 set_input_delay -clock sdram_ck -max 5.8 [get_ports {sdram_dq[*]}]
@@ -22,7 +18,7 @@ set_input_delay -clock sdram_ck -min 3.2 [get_ports {sdram_dq[*]}]
 # CL+1 capture: setup uses the second following clk_ram edge. Burst-2 DQ
 # changes every cycle, so retain the default hold edge (no hold multicycle).
 set sdram_dq_cap [get_cells -hier -filter {IS_SEQUENTIAL && NAME =~ */sdram/dq_i_reg*}]
-if {[llength $sdram_dq_cap] != 16} { error "Expected 16 SDRAM DQ input registers" }
+# The count of these registers is checked in saturn_checks.tcl.
 set_multicycle_path 2 -setup -from [get_ports {sdram_dq[*]}] -to $sdram_dq_cap
 # Asynchronous 10 ns SRAM, A2 controller: two memory cycles per access.
 set_input_delay -clock $ram_clock -max 16.0 [get_ports {sram_io[*]}]

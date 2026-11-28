@@ -155,6 +155,24 @@
           "value": "0x8000"
         }
       ]
+    },
+    {
+      "id": 9,
+      "label": "Film fix",
+      "address": "0x20",
+      "mask": "0xfffff7ff",
+      "type": "list",
+      "default": "0x0",
+      "items": [
+        {
+          "label": "On",
+          "value": "0x0"
+        },
+        {
+          "label": "Off",
+          "value": "0x800"
+        }
+      ]
     }
   ]
 }

@@ -263,6 +263,8 @@ def main() -> None:
         constraint.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(vendor / "gb/saturn.xdc", constraint)
         files.append(constraint)
+        # Not a project file: vivado_direct_impl.tcl sources it after the constraints are loaded.
+        shutil.copy2(vendor / "gb/saturn_checks.tcl", constraint.with_name("saturn_checks.tcl"))
 
     edam_files = []
     # Include files the core's sources `include` (copied by the elaboration, not in its filelist): their

@@ -62,6 +62,13 @@ module saturn_gb_top #(
 
 	// [0]up [1]down [2]left [3]right [4]a [5]b [6]x [7]y [8]start [9]l [10]r [11]select
 	input      [11:0] buttons,
+	// gamebub-rev2 (2026-11-27): pad 1's second shoulder pair {R2, L2} (a controller's; the handheld has none),
+	// and a second pad for the Saturn's port 2: its buttons as above, its second shoulder pair, and whether
+	// a pad is there (the framework's input slot 1).
+	input      [ 1:0] buttons_lr2,
+	input      [11:0] buttons2,
+	input      [ 1:0] buttons2_lr2,
+	input             pad2_on,
 
 	// SDRAM pins (pin polarity, active low where *_n)
 	output            sdram_clk,
@@ -159,7 +166,8 @@ module saturn_gb_top #(
 	                 R_RTC0 = 10'h004, R_RTC1 = 10'h005, R_RTC2 = 10'h006, R_PAD = 10'h007,
 	                 R_DBG = 10'h008, R_RSEC = 10'h009, R_CDST = 10'h00A, R_CDSEC = 10'h00B,
 	                 R_GID0 = 10'h00C, R_GID1 = 10'h00D, R_GID2 = 10'h00E, R_GID3 = 10'h00F,
-	                 R_AREA = 10'h010, R_PSH = 10'h011;
+	                 R_AREA = 10'h010, R_PSH = 10'h011,
+	                 R_FILM = 10'h012;  // rev2 r2.12, read only: {film flag, frames left out for a film}
 
 	reg  [19:0] ctrl;
 	reg  [31:0] rtc_lo, rtc_hi;
@@ -315,11 +323,12 @@ module saturn_gb_top #(
 	wire s_a     = buttons[7] | pad_ovr[4];              // Y
 	wire s_b     = buttons[5] | pad_ovr[5];              // B
 	wire s_c     = buttons[4] | pad_ovr[6];              // A
-	wire s_x     = (buttons[9]  & (b_sel == ctrl[17])) | pad_ovr[7];  // L
+	// gamebub-rev2: L2 / R2 are the pair that the layout leaves to Select + L / Select + R.
+	wire s_x     = (buttons[9]  & (b_sel == ctrl[17])) | (buttons_lr2[0] &  ctrl[17]) | pad_ovr[7];  // L
 	wire s_y     = buttons[6] | pad_ovr[8];              // X
-	wire s_z     = (buttons[10] & (b_sel == ctrl[17])) | pad_ovr[9];  // R
-	wire s_l     = (buttons[9]  & (b_sel != ctrl[17])) | pad_ovr[10]; // Select + L
-	wire s_r     = (buttons[10] & (b_sel != ctrl[17])) | pad_ovr[11]; // Select + R
+	wire s_z     = (buttons[10] & (b_sel == ctrl[17])) | (buttons_lr2[1] &  ctrl[17]) | pad_ovr[9];  // R
+	wire s_l     = (buttons[9]  & (b_sel != ctrl[17])) | (buttons_lr2[0] & ~ctrl[17]) | pad_ovr[10]; // Select + L, or L2
+	wire s_r     = (buttons[10] & (b_sel != ctrl[17])) | (buttons_lr2[1] & ~ctrl[17]) | pad_ovr[11]; // Select + R, or R2
 	wire s_start = buttons[8] | pad_ovr[12];
 
 	wire [6:0] p1_line = SMPC_PDR1O | ~SMPC_DDR1;        // undriven lines are pulled up
@@ -337,7 +346,40 @@ module saturn_gb_top #(
 	end
 	reg [6:0] SMPC_PDR1I = 7'h7F;
 	always @(posedge clk_core) SMPC_PDR1I <= {p1_line[6:4], p1_nib};
-	wire [6:0] SMPC_PDR2I = 7'h7F;                       // nothing connected
+
+	// ================================================================ pad 2 (port 2: digital pad, when one is connected)
+	// gamebub-rev2 (2026-11-27): the framework's input slot 1 as a second digital pad, with port 1's logic.
+	// Without a pad the port reads as before (nothing connected).
+	wire b2_sel = buttons2[11];
+	wire t_up    = buttons2[0];
+	wire t_down  = buttons2[1];
+	wire t_left  = buttons2[2];
+	wire t_right = buttons2[3];
+	wire t_a     = buttons2[7];                          // Y
+	wire t_b     = buttons2[5];                          // B
+	wire t_c     = buttons2[4];                          // A
+	wire t_x     = (buttons2[9]  & (b2_sel == ctrl[17])) | (buttons2_lr2[0] &  ctrl[17]);  // L
+	wire t_y     = buttons2[6];                          // X
+	wire t_z     = (buttons2[10] & (b2_sel == ctrl[17])) | (buttons2_lr2[1] &  ctrl[17]);  // R
+	wire t_l     = (buttons2[9]  & (b2_sel != ctrl[17])) | (buttons2_lr2[0] & ~ctrl[17]);  // Select + L, or L2
+	wire t_r     = (buttons2[10] & (b2_sel != ctrl[17])) | (buttons2_lr2[1] & ~ctrl[17]);  // Select + R, or R2
+	wire t_start = buttons2[8];
+
+	wire [6:0] p2_line = SMPC_PDR2O | ~SMPC_DDR2;        // undriven lines are pulled up
+	reg  [3:0] p2_nib;
+	always_comb begin
+		p2_nib = 4'hF;
+		if (SMPC_DDR2[6:5] == 2'b10)
+			p2_nib = p2_line[6] ? {~t_l, 3'b100} : ~{t_right, t_left, t_down, t_up};
+		else if (SMPC_DDR2[6:5] == 2'b11) case (p2_line[6:5])                              // {TH, TR}
+			2'b00:   p2_nib = ~{t_r, t_x, t_y, t_z};
+			2'b01:   p2_nib = ~{t_right, t_left, t_down, t_up};
+			2'b10:   p2_nib = ~{t_start, t_a, t_c, t_b};
+			default: p2_nib = {~t_l, 3'b100};
+		endcase
+	end
+	reg [6:0] SMPC_PDR2I = 7'h7F;
+	always @(posedge clk_core) SMPC_PDR2I <= pad2_on ? {p2_line[6:4], p2_nib} : 7'h7F;
 
 	// ================================================================ Saturn core
 	// NOTE: VDP1_FB_SEL / VDP1_FB_DRAW_RDY / VDP1_FB_DRAW_RVALID are added by the
@@ -346,6 +388,9 @@ module saturn_gb_top #(
 	wire [34:0] gb_scsp;     // GB-227 SCSP sample word tap
 	wire [90:0] gb_vdp2w;    // GB-232 VDP2 VRAM write commits
 	wire [15:0] gb_vdp1f;    // GB-242 frame journal taps
+	wire        gb_film;     // rev2 r2.12: VDP2: a VRAM bank of a film is the CPU's
+	wire        film_show;   // the capture sends this frame to the screen
+	wire [15:0] film_skips;  // frames the capture left out for a film
 	wire [95:0] gb_spc;
 	wire [31:0] gb_spr;
 	wire [127:0] fb_cnt;
@@ -354,7 +399,7 @@ module saturn_gb_top #(
 	wire [31:0] gb_resets,gb_video;
 	wire [767:0] gb_arb;
 	Saturn #(.RAMH_SLOW(1)) saturn (
-        .GB_MSH(gb_msh), .GB_SSH(gb_ssh), .GB_SCU(gb_scu), .GB_SMPC(gb_smpc), .GB_RESETS(gb_resets), .GB_VIDEO(gb_video), .GB_CDLOSS(gb_cdloss), .GB_VDP1F(gb_vdp1f), .GB_SPC(gb_spc), .GB_SPR(gb_spr), .GB_SCSP(gb_scsp), .GB_VDP2W(gb_vdp2w),
+        .GB_MSH(gb_msh), .GB_SSH(gb_ssh), .GB_SCU(gb_scu), .GB_SMPC(gb_smpc), .GB_RESETS(gb_resets), .GB_VIDEO(gb_video), .GB_CDLOSS(gb_cdloss), .GB_VDP1F(gb_vdp1f), .GB_FILM(gb_film), .GB_FILM_SHOW(film_show), .GB_SPC(gb_spc), .GB_SPR(gb_spr), .GB_SCSP(gb_scsp), .GB_VDP2W(gb_vdp2w),
 		.CLK(clk_core),
 		.RST_N(~rst_sys),
 		.EN(~ctl_hold),
@@ -595,14 +640,32 @@ module saturn_gb_top #(
 	wire        hp_ack;
 	wire        dbg_tag_err;
 
-    // Byte offsets within the arbiter's 8 MiB cartridge bank. Translate
+    // gamebub-rev2, 2026-11-26: the RAM cartridges (DRAM 1M / 4M) are in SDRAM bank 2, in the four areas the
+    // arbiter's map leaves free there, and no longer in bank 3 beside the SCSP's RAM:
+    //   cartridge 0x000000..0x0FFFFF -> 0x000000 (1 MiB, the SCSP's old place, unused with SCSP_BANK3)
+    //   cartridge 0x100000..0x37FFFF -> 0x580000 (2.5 MiB)
+    //   cartridge 0x380000..0x3EFFFF -> 0x390000 (448 KiB above the 64 KiB backup memory)
+    //   cartridge 0x3F0000..0x3FFFFF -> 0x570000 (the last 64 KiB of the CD ring's window; the ring ends at 0x549800)
+    // In bank 3 a generic access waits for the SCSP, and the one generic port waits with it. With X-Men vs.
+    // Street Fighter (4M cartridge) the diagnostics counted 91,682 late SCSP reads and 96 CD RAM busy runs of
+    // over 256 clocks (the longest 922: lost CD words) in 70 s; without cartridge traffic both are 0. Before that,
+    // at offset 0x400000 of bank 3, the 4M cartridge's last megabyte fell on the megabyte kept for the SCSP's
+    // RAM and was unmapped. The ROM, 6M DEV and backup cartridges stay in bank 3 as Florin has them.
+    wire        cart_dram = ctl_cart == 3'd2 || ctl_cart == 3'd3;
+    wire [2:0]  cart_top = CART_MEM_A[21:19], cart_mid = CART_MEM_A[18:16];
+    wire [6:0]  cart_dram_hi = cart_top <= 3'd1 ? {1'b0, cart_top, cart_mid}
+                             : cart_top != 3'd7 ? {{1'b0, cart_top} + 4'd9, cart_mid}
+                             : cart_mid != 3'd7 ? {4'd7, cart_mid + 3'd1}
+                             :                    {4'd10, 3'd7};
+    // Byte offsets within the arbiter's 8 MiB cartridge bank (bank 3). Translate
     // before c_cart tags are formed; backup remains isolated at 0x800000.
-    wire cart_unmapped = (ctl_cart == 3'd4 && CART_MEM_A[22:1] >= 22'h300000)
-        || (SCSP_BANK3 && cart_mapped_addr[22:20] == 3'b111);
-    wire [25:1] cart_mapped_addr = ctl_cart == 3'd2 || ctl_cart == 3'd3
-        ? 25'(22'h200000 + CART_MEM_A[21:1])
-        : ctl_cart == 3'd1 || ctl_cart == 3'd4
+    wire [25:1] cart_b3_addr = ctl_cart == 3'd1 || ctl_cart == 3'd4
         ? 25'(22'h100000 + CART_MEM_A[22:1]) : CART_MEM_A;
+    wire cart_unmapped = !cart_dram && ((ctl_cart == 3'd4 && CART_MEM_A[22:1] >= 22'h300000)
+        || (SCSP_BANK3 && cart_b3_addr[22:20] == 3'b111));
+    // [23] = the SDRAM bank of the generic port (0: bank 2, 1: bank 3), [22:1] = the word in it
+    wire [25:1] cart_mapped_addr = cart_dram ? {2'b00, 1'b0, cart_dram_hi, CART_MEM_A[15:1]}
+                                             : {2'b00, 1'b1, cart_b3_addr[22:1]};
 
 	(* ASYNC_REG="TRUE" *) reg [1:0] boost_sync=0;
     always @(posedge clk_ram) boost_sync <= {boost_sync[0],prefetch_busy && ctrl[19]};
@@ -839,6 +902,7 @@ module saturn_gb_top #(
 			R_PAD:     reg_q = {19'd0, pad_ovr};
 			R_DBG:     reg_q = {16'd0, dbg_en};
 			R_PSH:     reg_q = {23'd0, ps_busy, ps_cur};
+			R_FILM:    reg_q = {15'd0, gb_film, film_skips};
 			R_RSEC:    reg_q = {8'd0, ring_sectors};
 			R_CDST:    reg_q = {cdd_stat_wait, ring_err_cnt};
 			R_CDSEC:   reg_q = cdd_stat_sectors;
@@ -1118,10 +1182,12 @@ module saturn_gb_top #(
     saturn_video #(.W(VID_W),.H(VID_H)) capture(
         .clk(clk_core),.reset(reset),.dot(DCLK),.hbl(hbl),.vbl(vbl),
         .pal(PAL),.interlace(INTERLACE),.field(FIELD),.onefield(ctrl[16]),
+        .film(gb_film & ~dbg_en[11]),.skips(film_skips),   // R_DBG bit 11 = 1: no frame is left out
         .hres(HRES),.vres(VRES),.rgb({R,G,B}),.pixel({video_r,video_g,video_b}),
         .de(capture_de),.hblank(video_hblank),.vblank(video_vblank),.mode(video_mode),
         .bad_line(video_bad_line),.bad_frame(video_bad_frame),.frames(video_frames));
     assign video_filter=ctrl[15:14];
+    assign film_show=~video_vblank;
 
 	// ================================================================ unused
 	wire _unused = &{1'b0, VDP1_FB_MODE3, VDP2_RB_D, VDP2_RA0_A[18], VDP2_RB0_A[18], CD_DATA[17:16],

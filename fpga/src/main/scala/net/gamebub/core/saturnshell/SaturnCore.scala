@@ -23,11 +23,13 @@ class SaturnCore extends Module with Core {
     val video = new VideoV0(352, 240, 6, 6, 6, period, framePeriodSlow = Some(1.0 / 49.92))
     val videoScaler = new VideoScalerV0(for {
       pal <- Seq(false, true); h <- Seq(224, 240); w <- Seq(320, 352)
-    } yield VideoScalerV0.Mode(0, 0, w, h,
+    // rev2 (Retro Bub r2.10): saturn_video.sv centers the picture in the 352x240 raster (a TV shows the
+    // whole raster), so each mode's window is the middle of it.
+    } yield VideoScalerV0.Mode((352 - w) / 2, (240 - h) / 2, w, h,
       if (pal) (if (w == 320) 1.105 else 1.037) else (if (w == 320) 64.0/70 else 6.0/7)))
     val audio = new AudioV0()
     val host = new HostV0()
-    val input = new InputBasicV0()
+    val input = new InputExtendedV0(numSlots = 2)
     val sdram = new SdramV0()
     val sram = new SramV0()
   })
@@ -59,10 +61,25 @@ class SaturnCore extends Module with Core {
   shell.io.clk_ram := BUFG(pll.io.clockOuts(1))
   shell.io.reset := reset.asBool
   shell.io.diag_pll_locked := pll.io.locked
-  shell.io.buttons := Cat(io.input.buttons.select, io.input.buttons.r, io.input.buttons.l,
-    io.input.buttons.start, io.input.buttons.y, io.input.buttons.x, io.input.buttons.b,
-    io.input.buttons.a, io.input.buttons.right, io.input.buttons.left,
-    io.input.buttons.down, io.input.buttons.up)
+  // gamebub-rev2 (2026-11-27): two pads through the official extended input (Eli Lipsitz's
+  // InputExtendedV0): slot 0 is the Saturn's port 1 (the handheld, or the first controller),
+  // slot 1 its port 2. A slot's left stick also works as the D-pad, and its second shoulder
+  // pair (L2 / R2, as buttons or as triggers pulled half way) goes out beside the buttons.
+  private def padButtons(slot: InputExtendedV0.Slot): UInt = {
+    val b = slot.buttons
+    val up = b.up || slot.analog.leftY < (-64).S
+    val down = b.down || slot.analog.leftY > 64.S
+    val left = b.left || slot.analog.leftX < (-64).S
+    val right = b.right || slot.analog.leftX > 64.S
+    Cat(b.select, b.r1, b.l1, b.start, b.y, b.x, b.b, b.a, right, left, down, up)
+  }
+  private def padShoulders2(slot: InputExtendedV0.Slot): UInt =
+    Cat(slot.buttons.r2 || slot.analog.rightTrigger >= 128.U, slot.buttons.l2 || slot.analog.leftTrigger >= 128.U)
+  shell.io.buttons := padButtons(io.input.slots(0))
+  shell.io.buttons_lr2 := padShoulders2(io.input.slots(0))
+  shell.io.buttons2 := padButtons(io.input.slots(1))
+  shell.io.buttons2_lr2 := padShoulders2(io.input.slots(1))
+  shell.io.pad2_on := io.input.slots(1).active
   shell.io.host_address := io.host.mem.address
   shell.io.host_wdata := io.host.mem.dataWrite
   shell.io.host_enable := io.host.mem.enable

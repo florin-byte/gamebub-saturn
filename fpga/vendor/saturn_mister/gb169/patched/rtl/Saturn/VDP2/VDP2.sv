@@ -129,6 +129,8 @@ module VDP2 (
 , output reg [95:0] GB_SPC  // GB-242 probe: free-running counts of sprite dots {eligible, not transparent, raw low byte != 0}
 , output [31:0] GB_SPR      // GB-242 probe: {SPCTL, PRISA}
 , output reg [90:0] GB_VW   // GB-232 probe: {toggle, VRAM_WA[18:1], VRAM_WE[7:0], VRAM_D[63:0]} at each VRAM write commit
+, output GB_FILM       // rev2 r2.12: a VRAM bank of a 16.7M-color bitmap is the CPU's (see FILM_BMP); for the capture
+, input  FILM_SHOW     // rev2 r2.12: the capture sends this frame to the screen
 );
 	
 	//H 427/455
@@ -658,6 +660,29 @@ module VDP2 (
 	assign RSxREG = RSxRegs(REGS);
 	assign RPxREG = RPxRegs(REGS);
 	
+	// rev2 (Retro Bub 0.1.0 r2.11, minuitfranck with Claude): film banks. A film player that shows a 16.7M-color
+	// bitmap on NBG0 (eight character accesses a cycle, all of the VRAM) rewrites one VRAM bank while the beam is
+	// in the other one, and for that time gives the bank it writes to the CPU (cycle pattern EEEE EEEE). On this
+	// core the CPU side is slower than on the console (measured: the decoder needs 1.3 to 1.8 times the lines), so
+	// the beam comes back while the bank is still the CPU's: nothing was fetched from it and those lines were
+	// black (the intro film of Baku Baku Animal, the Capcom logo film of Marvel Super Heroes). For such a bank the
+	// bitmap is fetched all the same, and a CPU access takes the slot from the fetch (that dot repeats the last
+	// word read). Every other cycle pattern behaves as before.
+	wire FILM_BMP = REGS.BGON.N0ON & NSxREG[0].BMEN & (NSxREG[0].CHCN == 3'd4);
+	// the bank is the CPU's
+	wire FILM_CA0 = FILM_BMP & (REGS.CYCA0L == 16'hEEEE) & (REGS.CYCA0U == 16'hEEEE);
+	wire FILM_CA1 = REGS.RAMCTL.VRAMD ? (FILM_BMP & (REGS.CYCA1L == 16'hEEEE) & (REGS.CYCA1U == 16'hEEEE)) : FILM_CA0;
+	wire FILM_CB0 = FILM_BMP & (REGS.CYCB0L == 16'hEEEE) & (REGS.CYCB0U == 16'hEEEE);
+	wire FILM_CB1 = REGS.RAMCTL.VRBMD ? (FILM_BMP & (REGS.CYCB1L == 16'hEEEE) & (REGS.CYCB1U == 16'hEEEE)) : FILM_CB0;
+	// r2.12: the capture (saturn_video.sv) leaves out the frame that begins while a bank is the CPU's (GB_FILM),
+	// so that frame is never seen and the rule above is not needed for it: the bank is fetched all the same only
+	// in a frame that goes to the screen (FILM_SHOW). In a frame that is left out the CPU has the bank as before.
+	assign GB_FILM = FILM_CA0 | FILM_CA1 | FILM_CB0 | FILM_CB1;
+	wire FILM_A0  = FILM_CA0 & FILM_SHOW;
+	wire FILM_A1  = FILM_CA1 & FILM_SHOW;
+	wire FILM_B0  = FILM_CB0 & FILM_SHOW;
+	wire FILM_B1  = FILM_CB1 & FILM_SHOW;
+	
 		bit [3:0] VCPA0; 
 		bit [3:0] VCPA1; 
 		bit [3:0] VCPB0; 
@@ -686,6 +711,11 @@ module VDP2 (
 			T7: begin VCPA0 = REGS.CYCA0U[ 3: 0]; VCPA1 = REGS.RAMCTL.VRAMD ? REGS.CYCA1U[ 3: 0] : REGS.CYCA0U[ 3: 0]; 
 			          VCPB0 = REGS.CYCB0U[ 3: 0]; VCPB1 = REGS.RAMCTL.VRBMD ? REGS.CYCB1U[ 3: 0] : REGS.CYCB0U[ 3: 0]; end
 		endcase
+		// rev2: a film bank is fetched as if its pattern were 4444 4444
+		if (FILM_A0) VCPA0 = VCP_N0CH;
+		if (FILM_A1) VCPA1 = VCP_N0CH;
+		if (FILM_B0) VCPB0 = VCP_N0CH;
+		if (FILM_B1) VCPB1 = VCP_N0CH;
 		
 		RDBSA0 = REGS.RAMCTL.RDBSA0;
 		RDBSA1 = REGS.RAMCTL.VRAMD ? REGS.RAMCTL.RDBSA1 : REGS.RAMCTL.RDBSA0;
@@ -1015,6 +1045,10 @@ module VDP2 (
 	bit          VRAM_RRDY;
 	bit          VRAM_WRDY;
 	bit          VRAM_WLOCK;
+	// rev2 film banks: this slot fetches NBG0's bitmap from bank A / B; the fetch of the last dot gave way to a CPU access
+	wire         FILM_FETCH_A = (NBG_A0VA.CH | NBG_A1VA.CH) & ~NxCH_ADDR[0][18];
+	wire         FILM_FETCH_B = (NBG_B0VA.CH | NBG_B1VA.CH) &  NxCH_ADDR[0][18];
+	bit          FILM_SKIP_A, FILM_SKIP_B;
 	always @(posedge CLK or negedge RST_N) begin
 		bit DTEN_N_OLD,CS_N_OLD;
 		bit VRAMA_ALLOW,VRAMB_ALLOW;
@@ -1046,6 +1080,8 @@ module VDP2 (
 		end else begin
 			VRAM_WRITE_PEND_CLR = 0;
 			if (DOT_CE_F) begin
+				FILM_SKIP_A <= 0;
+				FILM_SKIP_B <= 0;
 				VRAMA_WE <= '0;
 				VRAMB_WE <= '0;
 				VRAMA0_RD <= 0;
@@ -1217,6 +1253,25 @@ module VDP2 (
 						end
 						VRAMA_ALLOW <= 1;
 					end
+					// rev2 film bank: the CPU has every slot of it. While the beam is in the bank, a CPU access takes the place of
+					// the fetch of that dot (the dot shows the last word read), but never of two dots in a row.
+					if ((VRAM_WA[17] ? FILM_A1 : FILM_A0) && VRAM_WRITE_PEND && !VRAM_WA[18] && !VRAM_WRITE_PEND_CLR && !(FILM_FETCH_A && FILM_SKIP_A)) begin
+						FILM_SKIP_A <= FILM_FETCH_A;
+						VRAMA0_A <= {VRAM_WA[17:2],1'b0};
+						VRAMA_D <= VRAM_D;
+						VRAMA_WE <= VRAM_WE;
+						VRAMA0_RD <= 0;
+						VRAMA1_RD <= 0;
+						VRAM_WRITE_PEND_CLR = 1;
+					end else if ((FILM_A0 || FILM_A1) && VRAM_READ_PEND && (VRAMA0_READ || VRAMA1_READ) && !VRAM_WRITE_PEND && !(FILM_FETCH_A && FILM_SKIP_A)) begin
+						FILM_SKIP_A <= FILM_FETCH_A;
+						VRAMA0_A <= {1'b0,VRAM_RA[16:1]};
+						VRAMA1_A <= {     VRAM_RA[16:1]};
+						VRAMA0_RD <= VRAMA0_READ;
+						VRAMA1_RD <= VRAMA1_READ;
+						VRAM_READ_PIPE[0] <= 1;
+						VRAM_READ_PEND <= 0;
+					end
 					
 					if (NBG_B0VA.PN && NxPN_ADDR[NBG_B0VA.Nx][18:17] == 2'b10) begin
 						VRAMB0_A <= {1'b0,NxPN_ADDR[NBG_B0VA.Nx][16:1]};
@@ -1290,6 +1345,26 @@ module VDP2 (
 							end
 						end
 						VRAMB_ALLOW <= 1;
+					end
+					// rev2 film bank: the CPU has every slot of it. While the beam is in the bank, a CPU access takes the place of
+					// the fetch of that dot (the dot shows the last word read), but never of two dots in a row.
+					if ((VRAM_WA[17] ? FILM_B1 : FILM_B0) && VRAM_WRITE_PEND && VRAM_WA[18] && !VRAM_WRITE_PEND_CLR && !(FILM_FETCH_B && FILM_SKIP_B)) begin
+						FILM_SKIP_B <= FILM_FETCH_B;
+						VRAMB0_A <= {VRAM_WA[17:2],1'b0};
+						VRAMA_D <= VRAM_D;   // the write data of both banks goes out on RA_D (top level: din_b = VDP2_RA_D)
+						VRAMB_D <= VRAM_D;
+						VRAMB_WE <= VRAM_WE;
+						VRAMB0_RD <= 0;
+						VRAMB1_RD <= 0;
+						VRAM_WRITE_PEND_CLR = 1;
+					end else if ((FILM_B0 || FILM_B1) && VRAM_READ_PEND && (VRAMB0_READ || VRAMB1_READ) && !VRAM_WRITE_PEND && !(FILM_FETCH_B && FILM_SKIP_B)) begin
+						FILM_SKIP_B <= FILM_FETCH_B;
+						VRAMB0_A <= {1'b0,VRAM_RA[16:1]};
+						VRAMB1_A <= {     VRAM_RA[16:1]};
+						VRAMB0_RD <= VRAMB0_READ;
+						VRAMB1_RD <= VRAMB1_READ;
+						VRAM_READ_PIPE[0] <= 1;
+						VRAM_READ_PEND <= 0;
 					end
 				end
 				VRAM_READ_PIPE[1] <= VRAM_READ_PIPE[0];

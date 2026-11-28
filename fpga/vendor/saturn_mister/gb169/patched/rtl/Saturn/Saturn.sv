@@ -172,6 +172,7 @@ module Saturn
 	input      [ 7: 0] DBG_EXT
 , output [255:0] GB_MSH, output [255:0] GB_SSH, output [127:0] GB_SCU, output [255:0] GB_SMPC, output [31:0] GB_VIDEO, output reg [31:0] GB_RESETS, output [63:0] GB_CDLOSS, output [34:0] GB_SCSP, output [90:0] GB_VDP2W
 , output [15:0] GB_VDP1F, output [95:0] GB_SPC, output [31:0] GB_SPR
+, output GB_FILM, input GB_FILM_SHOW
 );
 
 	bit BREAK;
@@ -906,7 +907,7 @@ module Saturn
 	
 	VDP2 VDP2
 	(
-        .GB_DIAG(GB_VIDEO), .GB_VW(GB_VDP2W), .GB_SPC(GB_SPC), .GB_SPR(GB_SPR),
+        .GB_DIAG(GB_VIDEO), .GB_VW(GB_VDP2W), .GB_FILM(GB_FILM), .FILM_SHOW(GB_FILM_SHOW), .GB_SPC(GB_SPC), .GB_SPR(GB_SPR),
 		.CLK(CLK),
 		.RST_N(RST_N),
 		.CE_R(SYS_CE_R),

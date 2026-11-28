@@ -131,6 +131,9 @@ proc main {} {
         set xf [open $core_xdc r]; set xdc_text [read $xf]; close $xf
         if {[string match *sdram_clk_pin* $xdc_text] && ![llength [get_clocks -quiet sdram_clk_pin]]} {error "Core constraints not applied: no sdram_clk_pin clock"}
     }
+    # Checks a constraint file cannot hold (Vivado skips `if` there): a core may bring them as a Tcl file.
+    set core_checks [file join $source_dir src vendor saturn_mister gb saturn_checks.tcl]
+    if {[file exists $core_checks]} { source $core_checks }
     set input_clock [get_clocks -quiet sys_clk_pin]
     if {[llength $input_clock] != 1 || abs([get_property PERIOD $input_clock] - 20.0) > 0.000001} {
         error "Expected one 50 MHz input clock with 20 ns period"

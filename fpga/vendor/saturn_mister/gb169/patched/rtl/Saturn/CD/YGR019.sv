@@ -81,6 +81,19 @@ module YGR019 (
 	bit  [1:0] CDD_DREQ;
 	bit [15:0] CDD_DATA;
 	bit [15:0] HOST_DATA;
+	// gamebub-rev2 (2026-11-26): a short queue for the drive's words. The SH-1's DMAC takes no new DREQ0
+	// edge before it has read the word of the last one, and CDD_DATA held one word: when the DMA was held up for
+	// longer than a word (5.7 us at double speed; the CD block's RAM waits for the shared SDRAM port here), the
+	// next word replaced the unread one and the sector came out one word short (Florin's GB-206 note). Every
+	// sector starts as before (each word offered as it comes). After the DMA has read a word of the sector, a
+	// word that comes before the last one is read waits in CQ (eight words) and is offered after that read.
+	bit [15:0] CQ[8];
+	bit [ 2:0] CQ_W, CQ_R;
+	bit [ 3:0] CQ_N;
+	bit        CQ_OUT;      // the word in CDD_DATA was offered and is not read yet
+	bit        CQ_PASS;     // as before: no reader seen in this sector yet
+	bit        CQ_DL;       // a word was offered while the DMA read the one before: its own read follows
+	bit [15:0] CQ_LOST;     // times the queue was dropped with words in it
 	
 	// GB-206 probe: a CDD word is lost when DREQ0 is raised for a new word while the
 	// previous word was not yet taken by the SH-1 DMAC (DACK0, active low on SDO mux).
@@ -102,7 +115,7 @@ module YGR019 (
 			end
 		end
 	end
-	always @(posedge CLK) GB_CDLOSS <= {16'd0, gb_gap_min, gb_lost};
+	always @(posedge CLK) GB_CDLOSS <= {CQ_LOST, gb_gap_min, gb_lost};   // gamebub-rev2: [63:48] = queue drops
 
 	wire SCU_REG_SEL = (AA[14:12] == 3'b000) & ~ACS2_N;
 	wire SH_REG_SEL = (SA[21:20] == 2'b00) & ~SCS2_N;
@@ -127,6 +140,7 @@ module YGR019 (
 		bit [11:0] CDD_CNT;
 		bit        CDD_PEND;
 		bit        CDDA_CHAN;
+		bit        cq_push, cq_pop, cq_flush;
 
 		if (!RST_N) begin
 			CR <= '{4{'0}};
@@ -161,6 +175,7 @@ module YGR019 (
 			CDD_CNT <= 4'd0;
 			CDD_PEND <= 0;
 			CDDA_CHAN <= 0;
+			CQ_W <= '0; CQ_R <= '0; CQ_N <= '0; CQ_OUT <= 0; CQ_PASS <= 1; CQ_DL <= 0; CQ_LOST <= '0;
 		end else begin
 			if (!RES_N) begin
 				CR <= '{4{'0}};
@@ -196,6 +211,7 @@ module YGR019 (
 				CDD_CNT <= 4'd0;
 				CDD_PEND <= 0;
 				CDDA_CHAN <= 0;
+				CQ_W <= '0; CQ_R <= '0; CQ_N <= '0; CQ_OUT <= 0; CQ_PASS <= 1; CQ_DL <= 0;
 			end else begin
 				if (CE_R) begin
 					AWR_N_OLD <= AWRL_N & AWRU_N;
@@ -430,6 +446,7 @@ module YGR019 (
 				end
 				
 				//DREQ0
+				cq_push = 0; cq_pop = 0; cq_flush = 0;
 				if (CD_CK) begin
 					if (!CD_AUDIO) begin
 						CDD_CNT <= CDD_CNT + 12'd2;
@@ -451,8 +468,22 @@ module YGR019 (
 							CDD_SYNCED <= 0;
 							CDD_CNT <= 12'd0;
 						end
-						CDD_DATA <= {CD_D[7:0],CD_D[15:8]};
-						CDD_PEND <= CDD_SYNCED;
+						if (!CDD_SYNCED) begin
+							// the sync bytes are not offered; a word that still waits for its reader stays in CDD_DATA
+							if (CQ_PASS) CDD_DATA <= {CD_D[7:0],CD_D[15:8]};
+							CDD_PEND <= 0;
+						end else if (CQ_PASS || CDD_CNT == 12'd12 || !REG1A[7] || CQ_N == 4'd8) begin
+							// as before: the word is offered as it comes. A sector's first word, a queue of eight that
+							// nobody reads and a closed REG1A[7] come back to this.
+							if (!CQ_PASS && (CQ_OUT || CQ_N != 4'd0)) CQ_LOST <= CQ_LOST + 16'd1;
+							CQ_PASS <= 1; CQ_OUT <= 0; cq_flush = 1;
+							CDD_DATA <= {CD_D[7:0],CD_D[15:8]};
+							CDD_PEND <= 1;
+						end else begin
+							CQ[CQ_W] <= {CD_D[7:0],CD_D[15:8]};
+							CQ_W <= CQ_W + 3'd1;
+							cq_push = 1;
+						end
 						
 						CD_SL <= '0;
 						CD_SR <= '0;
@@ -468,18 +499,30 @@ module YGR019 (
 `endif
 				
 				if (SHCE_R) begin
+					DACK0_OLD <= DACK0;
+					if (!DACK0 && DACK0_OLD) CQ_DL <= 0;          // the DMA starts to read CDD_DATA
+					if (DACK0 && !DACK0_OLD) begin               // the DMA has read CDD_DATA
+						CQ_OUT <= CQ_DL;                           // (a word offered during that read is still to be read)
+						if (!cq_flush) CQ_PASS <= 0;               // a reader in this sector: words wait for it from now on
+					end
 					if (CDD_PEND) begin
 						CDD_DREQ[0] <= REG1A[7];
 						CDD_PEND <= 0;
+						CQ_OUT <= 1;
+						if (!DACK0) CQ_DL <= 1;
 					end else if (CDD_DREQ[0]) begin
 						CDD_DREQ[0] <= 0;
+					end else if (!cq_flush && !CQ_PASS && !CQ_OUT && !CDD_DREQ[1] && CQ_N != 4'd0 && DACK0 && DACK0_OLD) begin
+						CDD_DATA <= CQ[CQ_R];                     // the next waiting word
+						CQ_R <= CQ_R + 3'd1;
+						cq_pop = 1;
+						CDD_DREQ[0] <= REG1A[7];
+						CQ_OUT <= 1;
 					end
 					CDD_DREQ[1] <= CDD_DREQ[0];
-					
-					DACK0_OLD <= DACK0;
-					if (DACK0 && !DACK0_OLD) begin
-					end
 				end
+				if (cq_flush) begin CQ_N <= '0; CQ_W <= '0; CQ_R <= '0; end
+				else CQ_N <= CQ_N + {3'b000, cq_push} - {3'b000, cq_pop};
 			end
 		end
 	end

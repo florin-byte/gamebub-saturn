@@ -132,8 +132,16 @@ object HandheldInput {
 
         for (i <- 0 until n) {
           val slot = ext.slots(i)
-          val undockedType = if (i == 0) InputExtendedV0.DeviceType.Handheld else InputExtendedV0.DeviceType.None
-          val undockedButtons = if (i == 0) extHandheldButtons else 0.U.asTypeOf(new InputExtendedV0.Buttons)
+          // gamebub-rev2 (2026-11-27): the slot registers also count while undocked. The official framework
+          // takes them only when docked (undocked: slot 0 = the handheld, the other slots empty). The rev2
+          // firmware also has Bluetooth pads on the handheld itself and the console's `pad`, so undocked
+          // slot 0 is the handheld's buttons OR its register and the other slots are their registers, and
+          // the sticks and triggers are passed in both states. Docked: as the official framework.
+          val undockedType: InputExtendedV0.DeviceType.Type =
+            if (i == 0) InputExtendedV0.DeviceType.Handheld else regDeviceTypes(i)
+          val undockedButtons =
+            if (i == 0) (extHandheldButtons.asUInt | regButtons(i).asUInt).asTypeOf(new InputExtendedV0.Buttons)
+            else regButtons(i)
 
           slot.deviceType := Mux(docked, regDeviceTypes(i), undockedType)
           slot.active := slot.deviceType =/= InputExtendedV0.DeviceType.None
@@ -150,7 +158,7 @@ object HandheldInput {
           analog.rightY := regSticks(i).rightY
           analog.leftTrigger := regTriggers(i).leftTrigger
           analog.rightTrigger := regTriggers(i).rightTrigger
-          slot.analog := Mux(docked && coreFocus, analog, 0.U.asTypeOf(new InputExtendedV0.Analog))
+          slot.analog := Mux(coreFocus, analog, 0.U.asTypeOf(new InputExtendedV0.Analog))
         }
 
         val rumbleSlots = ext.rumble

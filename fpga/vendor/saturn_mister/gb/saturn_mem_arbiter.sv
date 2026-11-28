@@ -992,15 +992,17 @@ module saturn_mem_arbiter #(
 	assign rq_a[C_RING]   = {5'b01010, ring_oa};
 	assign rq_aux[C_RING] = '0;
 
-	wire [21:0] cart_oa;
-	saturn_arb_c16 #(.AW(22)) c_cart (
+	// gamebub-rev2, 2026-11-26: the cartridge's address carries its SDRAM bank (cart_addr[23]): the RAM
+	// cartridges are in bank 2 (saturn_gb_top.sv), the others in bank 3 as before.
+	wire [22:0] cart_oa;
+	saturn_arb_c16 #(.AW(23)) c_cart (
 		.clk(clk), .rst(rst), .flush(fl_cart),
-		.addr(cart_addr[22:1]), .din(cart_din), .wr(cart_wr), .rd(cart_rd),
+		.addr(cart_addr[23:1]), .din(cart_din), .wr(cart_wr), .rd(cart_rd),
 		.dout(cart_dout), .busy(cart_busy),
 		.op_req(rq[C_CART]), .op_we(rq_we[C_CART]), .op_addr(cart_oa),
 		.op_wdata(rq_d[C_CART]), .op_be(rq_be[C_CART]),
 		.op_gnt(gnt[C_CART]), .ret(ret_v && ret_cli == C_CART), .ret_data(ret_d));
-	assign rq_a[C_CART]   = {1'b1, cart_oa};
+	assign rq_a[C_CART]   = cart_oa;
 	assign rq_aux[C_CART] = '0;
 
 	// ============================================================ host
@@ -1029,7 +1031,7 @@ module saturn_mem_arbiter #(
 		fl_vram <= h_wgnt && host_addr[23:19] == 5'b01000;
 		fl_cdr  <= h_wgnt && host_addr[23:19] == 5'b01001;
 		fl_ring <= h_wgnt && host_addr[23:19] == 5'b01010;
-		fl_cart <= h_wgnt && host_addr[23];
+		fl_cart <= h_wgnt;                  // any host write: the cartridge may be in either bank
 		if (!sdram_ready) begin h_fly <= 0; host_ack <= 0; end
 	end
 
@@ -1209,7 +1211,7 @@ module saturn_mem_arbiter #(
 	end
 
 	// unused
-	wire _unused = &{1'b0, ramh_rfs, ramh_burst, cart_addr[25:23]};
+	wire _unused = &{1'b0, ramh_rfs, ramh_burst, cart_addr[25:24]};
 
 // GB-199: retain counters across core resets, like existing arbiter probes.
 reg [24:0] rh_prev_addr=0;
