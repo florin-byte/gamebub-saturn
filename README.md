@@ -21,24 +21,26 @@ If you only want to play, take the zip from the [releases](../../releases), you 
 
 ## New in v0.2.0
 
-- **Films play smoother and without the dark band.** The cause was in my SDRAM schedule: while a game streamed a
-  film into the VDP2 video memory, the CPU could not reach its own memory and the film frames came late. A VDP2
-  write now takes only the half of its time slot that it needs and the CPU gets the other half. Seen on the console
-  in the intro film of Baku Baku Animal and in the Capcom logo of Marvel Super Heroes.
-- From minuitfranck's work on this core:
-  - the RAM cartridge map, so the last megabyte of the 4M cartridge is real memory;
-  - a queue of eight words between the CD drive and the CD block, so a late transfer does not lose one;
-  - a second pad on port 2, the left stick as the D-pad, L2 / R2 as buttons;
-  - the picture centered in the 352 x 240 raster;
-  - "Film fix", which keeps the last good picture when a film frame is not ready in time. With the SDRAM change it
-    has little left to do, but it stays on: in the Capcom logo it still removes a small tremor.
+**The films are fixed.** In v0.1.0 the intro film of Baku Baku Animal had a dark band that flickered. The issue was
+discovered by [minuitfranck](https://github.com/minuitfranck): the film frames got to the video memory too late. Now we have two fixes:
 
-Thank you, minuitfranck.
+- one at video level, by minuitfranck: when a film frame is not ready in time, the last good picture stays on the
+  screen. It is the new setting "Film fix", On by default.
+- one at memory level, by me: while a game was writing a film to the video memory, the CPU had to wait for its own
+  memory. Now it waits a lot less, so the frames come in time and the film is smoother too.
+
+In addition minuitfranck added:
+
+- the 4M RAM cartridge has all its memory now (the last megabyte was missing)
+- a fix for the CD drive, so no data is lost when the console is busy
+- a second controller, on port 2. The left stick works as the D-pad and L2 / R2 as buttons.
+- the picture is centered on a TV
+
+Thank you, minuitfranck!
 
 ## What works and what does not
 
-Tested on my rev2. v0.1.0 with Virtua Fighter Remix, Baku Baku Animal and Alien Trilogy; v0.2.0 with Virtua Fighter
-Remix, Baku Baku Animal, Marvel Super Heroes (the Japanese disc) and Virtua Cop 2:
+Tested on my rev2:
 
 - The BIOS, with its CD player.
 - Disc images as `.cue` + `.bin` (one `.bin` for the whole disc or one per track), a single `.bin`, or `.iso`.
@@ -201,6 +203,6 @@ v0.6.0.
 ## Thanks
 
 To srg320 and the MiSTer contributors for the Saturn core, to Eli Lipsitz for the Game Bub and its framework, to
-minuitfranck for the changes listed in [New in v0.2.0](#new-in-v020), to Jorge Cwik for the FX68K, and to everybody listed in [THIRD-PARTY.md](THIRD-PARTY.md).
+[minuitfranck](https://github.com/minuitfranck) for finding the film issue and for the changes listed in [New in v0.2.0](#new-in-v020), to Jorge Cwik for the FX68K, and to everybody listed in [THIRD-PARTY.md](THIRD-PARTY.md).
 
 No games and no BIOS are included.
