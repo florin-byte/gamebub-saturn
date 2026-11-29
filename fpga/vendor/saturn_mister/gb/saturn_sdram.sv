@@ -31,8 +31,13 @@
 // (a generic WRITE waits while a READ's first word is due at its slot) and, only if both use the same
 // bank, that bank. With SCSP_BANK3 = 1 the SCSP is alone in bank 3 except for the cartridge.
 // The generic port reads twice per epoch when g2_en is high: ACT @5 / READ @8 and ACT @13 / READ @0.
-// A generic READ never runs in an epoch with a VDP2 write (its data would meet the write data): its row
-// stays open until the next epoch without one.
+// GB-276: a VDP2 write uses only the halves of its epoch that have a byte enable (a 16- or 32-bit write of the
+// CPU is one half: words 0 / 1 in slots 0..7, words 2 / 3 in slots 8..15). In the other half no write row is
+// opened and nothing is driven on DQ, and the generic port and the SCSP use that half as they use a half of an
+// epoch without a VDP2 write. Before, the generic port stood still for the whole epoch.
+// A generic READ never runs in a half with VDP2 write data (its data would meet the write data): its row
+// stays open until the next half without. In the SCSP's bank the generic port still needs a whole epoch
+// without a VDP2 write (its row must not stay open there).
 // SCSP is a fixed-deadline client: nothing that can block it (generic access in its bank,
 // refresh) starts while an SCSP request is pending. SCSP request is accepted
 // (pend cleared, ch2rdy high) at its ACT; read data follows at ACT+8/+10.
@@ -247,10 +252,12 @@ module saturn_sdram #(
 	reg [63:0] i_din[2], w_din[2];
 	reg [ 7:0] i_wr[2], w_wr[2];
 	reg        i_rd[2], w_rd[2];
+	reg  [1:0] w_wh = '0;          // GB-276: the served VDP2 write has a byte enable in half 0 (slots 0..7) / half 1
+	wire [7:0] i_wsel = (|i_wr[0]) ? i_wr[0] : i_wr[1];
 	always @(posedge clk) begin
 		if (!init_done) begin
 			i_wr <= '{8'd0, 8'd0}; i_rd <= '{1'b0, 1'b0};
-			w_wr <= '{8'd0, 8'd0}; w_rd <= '{1'b0, 1'b0};
+			w_wr <= '{8'd0, 8'd0}; w_rd <= '{1'b0, 1'b0}; w_wh <= '0;
 		end else if (adv) begin
 			if (st_num == 4'd15) begin
 				i_ra01 <= '{addr_a0[16:1], addr_a1[16:1]};
@@ -263,6 +270,7 @@ module saturn_sdram #(
 			if (sl == 4'd15 && run) begin
 				w_ra01 <= i_ra01; w_ra23 <= i_ra23; w_wa <= i_wa;
 				w_din  <= i_din;  w_wr   <= i_wr;   w_rd <= i_rd;
+				w_wh   <= {|i_wsel[3:0], |i_wsel[7:4]};
 			end
 		end
 	end
@@ -273,6 +281,7 @@ module saturn_sdram #(
 	wire        rd0  = w_rd[0];
 	wire        rd1  = w_rd[1];
 	wire        vdp_wr   = wr0 | wr1;
+	wire        wr_h     = h ? w_wh[1] : w_wh[0];      // GB-276: this half carries VDP2 write data (implies vdp_wr)
 	wire        vdp_idle = ~(wr0 | wr1 | rd0 | rd1);
 	wire [18:0] ra01 = {2'b00, h, w_ra01[h]};          // = sdram1 ADDR[19:1]
 	wire [18:0] ra23 = {2'b00, h, w_ra23[h]};
@@ -297,10 +306,10 @@ module saturn_sdram #(
 	wire        w_late = (wbk == lbk);
 	wire        rd_e = ebk ? rd1 : rd0;
 	wire        rd_l = lbk ? rd1 : rd0;
-	wire        s1_w = vdp_wr & ~w_late;               // slot 1: ACT for the write
+	wire        s1_w = wr_h & ~w_late;                 // slot 1: ACT for the write (GB-276: only in a half with data)
 	wire        s1_r = vdp_wr ? (w_late & ord) : rd_e; // slot 1: ACT for a read
 	wire        s1_b = vdp_wr ? (w_late ? ~wbk : wbk) : ebk;
-	wire        s2_w = vdp_wr & w_late;
+	wire        s2_w = wr_h & w_late;
 	wire        s2_r = vdp_wr ? (~w_late & ord) : rd_l;
 	wire        s2_b = vdp_wr ? (w_late ? wbk : ~wbk) : lbk;
 	wire        s6_r = vdp_wr ? ord : rd_l;            // slot 6: READ
@@ -395,6 +404,13 @@ module saturn_sdram #(
 	// plus at most the debt; REF_LIM (above) is the debt that still keeps that inside T_REF_ALL_NS at the slowest core.
 	reg [11:0] ref_debt = '0;
 	reg        ref_want = 0;       // = (ref_debt != 0), as a register (it gates the generic port)
+	// GB-276: a generic READ at slot 0 of an idle epoch (its ACT was in the epoch before) keeps its bank busy over
+	// slot 3, so that epoch has no refresh. With write epochs now open to the generic port, epochs that alternate
+	// write / idle could go on like that. From REF_HI owed refreshes on, no read is started in an epoch with a
+	// VDP2 write (every read started there has its READ in the next epoch): the port is then as it was before
+	// GB-276, never slower. REF_LIM - REF_HI intervals are left for what could always delay a refresh.
+	localparam int REF_HI = 64;
+	reg        ref_hi = 0;         // = (ref_debt >= REF_HI), as a register
 	assign dbg_ref_debt = ref_debt;
 	wire ref_inc = (ref_tmr == 12'(REFI_C - 1));
 	wire ref_go  = adv & run & vdp_idle & ref_want & ~s_any & (sl == 4'(REF_SLOT))
@@ -404,20 +420,23 @@ module saturn_sdram #(
 	wire can_start_s = run & (sst == C_IDLE) & (rfc == 0) & (bbusy[SB] == 0) & ~g_open_sb;
 	// Generic: in the SCSP's bank never while an SCSP request is pending or running.
 	wire g_same      = (gb == SB) & ~gv;
-	wire can_start_g = run & (cst == C_IDLE) & (rfc == 0) & ~vdp_wr & ~(vdp_idle & ref_want)
-	                 & ~(g_same & (s_gate | (sst != C_IDLE)));
+	wire can_start_g = run & (cst == C_IDLE) & (rfc == 0) & ~wr_h & ~(vdp_idle & ref_want)
+	                 & ~(g_same & (vdp_wr | s_gate | (sst != C_IDLE)));
 	// One command per clk: what the SCSP issues in this slot (it wins), then what the generic port may issue.
 	// A started generic WRITE always goes out at its slot 3 (a WRITE that missed it could wait through epochs
-	// with VDP2 writes, row open): nothing may take that slot or the DQ bus from it. The schedule counter can
+	// with VDP2 writes, row open): nothing may take that slot or the DQ bus from it. (GB-276: if the counter
+	// re-aligns into a half with VDP2 write data, which sync_late counts and must not happen, the WRITE waits
+	// for the next slot 3 of a half without; the row is never in the SCSP's bank.) The schedule counter can
 	// repeat a slot when it re-aligns, so the slot-0 conditions also look at what the previous clk started.
-	wire g_wr_due = sl_3 & (cst == C_WW) & g_rdy & ~vdp_wr & ~rdq;
+	wire g_wr_due = sl_3 & (cst == C_WW) & g_rdy & ~wr_h & ~rdq;
 	// GB-255 (Codex review): when the counter repeats slot 0 / 8, whatever the first of the two started owns
 	// slot 3 and the DQ bus of this half. g_new = a generic WRITE row was opened in the previous clk.
 	wire g_new   = (cst == C_WW) & ~g_rdy;
 	wire s_act_w = sl_0 & s_wr_req & can_start_s & ~g_new & ~rdq;
 	wire s_wr_c  = sl_3 & (sst == C_WW) & s_rdy;
-	// the SCSP read ACT leaves slot 3 to a generic WRITE and takes slot 5 (free then: no VDP2 write); READ @0/8 either way
-	wire s_act_r = ((sl_3 & ~g_wr_due) | (sl_5 & ~vdp_wr)) & s_rd_req & can_start_s;
+	// the SCSP read ACT leaves slot 3 to a generic WRITE and takes slot 5 (free then: a generic WRITE is only in a
+	// half without VDP2 write data); READ @0/8 either way
+	wire s_act_r = ((sl_3 & ~g_wr_due) | (sl_5 & ~wr_h)) & s_rd_req & can_start_s;
 	wire s_rd_c  = sl_0 & (sst == C_RW) & s_rdy & ~g_new & ~rdq;
 	wire s_cmd   = s_act_w | s_wr_c | s_act_r | s_rd_c;
 	wire g_act_w = sl_0 & can_start_g & g_wr_req & ~gv & (bbusy[gb] == 0) & ~s_cmd & ~rdq & (sst != C_WW);
@@ -425,8 +444,8 @@ module saturn_sdram #(
 	// the VDP2-bank read of the host (gv) must end inside the idle epoch it started in: first window only.
 	// A second-window read can wait with its row open, so it is not used in the SCSP's bank (g_same).
 	wire g_act_r = sl_5 & (~sl[3] | (g2_en & ~gv & ~g_same)) & can_start_g & g_rd_req & (bbusy[gb] == 0)
-	             & (~gv | vdp_idle) & ~s_cmd;
-	wire g_rd_c  = sl_0 & (cst == C_RW) & g_rdy & ~vdp_wr & (sl[3] | ~c_gv) & ~s_cmd & ~rdq & (sst != C_WW);
+	             & (~gv | vdp_idle) & ~s_cmd & ~(ref_hi & vdp_wr);
+	wire g_rd_c  = sl_0 & (cst == C_RW) & g_rdy & ~wr_h & (sl[3] | ~c_gv) & ~s_cmd & ~rdq & (sst != C_WW);
 
     // Passive probes: count each blocked read once; latency ends at dout2 latch.
     reg [31:0] scsp_age=0;
@@ -443,7 +462,7 @@ module saturn_sdram #(
             scsp_measuring<=1;scsp_age<=0;scsp_blocked<=0;
         end
         if(run && s_rd_req && !scsp_blocked &&
-           (sl[2:0]==3 || (sl[2:0]==5 && !vdp_wr)) && !can_start_s &&
+           (sl[2:0]==3 || (sl[2:0]==5 && !wr_h)) && !can_start_s &&
            ((cst==C_WW && c_bk==SB) || generic_wr_recovery[SCSP_BANK3]!=0)) begin
             scsp_rd_late<=scsp_rd_late+1'b1;scsp_blocked<=1;
         end
@@ -495,11 +514,13 @@ module saturn_sdram #(
 			if (ref_inc && !ref_go) begin
 				if (!(&ref_debt)) begin
 					ref_debt <= ref_debt + 12'd1; ref_want <= 1;
+					if (ref_debt >= 12'(REF_HI - 1)) ref_hi <= 1;
 					if (ref_debt >= dbg_ref_max) dbg_ref_max <= ref_debt + 12'd1;
 				end
 				if (ref_debt >= 12'(REF_LIM)) ref_overdue <= 1;
 			end else if (!ref_inc && ref_go) begin
 				ref_debt <= ref_debt - 12'd1; ref_want <= (ref_debt != 12'd1);
+				if (ref_debt <= 12'(REF_HI)) ref_hi <= 0;
 			end
 		end
 
@@ -540,13 +561,13 @@ module saturn_sdram #(
 			cst <= C_IDLE; rcd <= '0; bbusy[0] <= '0; bbusy[1] <= '0; vbusy <= '0; rfc <= '0;
 			sst <= C_IDLE; s_rcd <= '0; rdq <= 0; g_rdy <= 1; s_rdy <= 1;
 			s_wr_pend <= '0; s_rd_pend <= 0;
-			ref_debt <= '0; ref_want <= 0; ref_overdue <= 0; ref_tmr <= '0; dbg_ref_max <= '0;
+			ref_debt <= '0; ref_want <= 0; ref_hi <= 0; ref_overdue <= 0; ref_tmr <= '0; dbg_ref_max <= '0;
 			tg[0] <= '0; tg[1] <= '0; tg[2] <= '0; tg[3] <= '0; tg[4] <= '0; tg_nx <= '0;
 			vt[0] <= '0; vt[1] <= '0; vt[2] <= '0; vt[3] <= '0; vt[4] <= '0; vt_nx <= '0;
 			s_wait <= 0; s_age <= '1;
 		end
 		else if (!init_done) begin
-			ref_debt <= '0; ref_want <= 0; ref_tmr <= '0;
+			ref_debt <= '0; ref_want <= 0; ref_hi <= 0; ref_tmr <= '0;
 			if (!pwr_ok) begin                       // T_PWRUP_US of DESELECT
 				pwr <= pwr + 20'd1;
 				if (pwr == 20'(PWR_C)) begin pwr_ok <= 1; ic <= '0; ip <= '0; end
@@ -588,11 +609,13 @@ module saturn_sdram #(
 					a  <= s2_w ? {4'b0000, wblk[14:6]} : {2'b00, s2ra[18:8]};
 				end
 				3'd4: begin
-					if (vdp_wr) begin                    // write word 0
-						{ras_n, cas_n, we_n} <= WR;
-						ba <= {1'b0, wbk};
-						a  <= {2'b00, 1'b0, 1'b0, 1'b0, wblk[5:0], h, 1'b0};
-						dq_o <= wd_w0; dq_oe <= 1; dqm <= ~wb_w0;
+					if (vdp_wr) begin                    // write word 0 (GB-276: nothing in a half without data)
+						if (wr_h) begin
+							{ras_n, cas_n, we_n} <= WR;
+							ba <= {1'b0, wbk};
+							a  <= {2'b00, 1'b0, 1'b0, 1'b0, wblk[5:0], h, 1'b0};
+							dq_o <= wd_w0; dq_oe <= 1; dqm <= ~wb_w0;
+						end
 					end else if (rd_e) begin             // early bank: burst 2, auto-precharge
 						{ras_n, cas_n, we_n} <= RD;
 						ba <= {1'b0, ebk};
@@ -604,7 +627,7 @@ module saturn_sdram #(
 						vbusy <= 4'(RDP_C - 1);
 					end
 				end
-				3'd5: if (vdp_wr) begin                 // write word 1, auto-precharge
+				3'd5: if (wr_h) begin                   // write word 1, auto-precharge
 					{ras_n, cas_n, we_n} <= WR;
 					ba <= {1'b0, wbk};
 					a  <= {2'b00, 1'b1, 1'b0, 1'b0, wblk[5:0], h, 1'b1};
@@ -641,7 +664,7 @@ module saturn_sdram #(
 				bbusy[SB] <= 4'(DAL_C - 1);
 				sst <= C_IDLE;
 			end
-			// SCSP read: ACT @3/11, or @5/13 without VDP2 writes; READ @0/8; accepted at ACT.
+			// SCSP read: ACT @3/11, or @5/13 in a half without VDP2 write data; READ @0/8; accepted at ACT.
 			if (s_act_r) begin
 				{ras_n, cas_n, we_n} <= ACT; ba <= SB ? 2'd3 : 2'd2; a <= {SB ? 3'b111 : 3'b000, s_addr[19:10]};
 				sst <= C_RW; s_col <= s_addr[9:1];
@@ -672,7 +695,7 @@ module saturn_sdram #(
 				cst <= C_IDLE;
 			end
 			// generic read: ACT @5 / READ @8 and, with g2_en, ACT @13 / READ @0; words used 5 and 6 cycles later.
-			// The READ waits for an epoch without a VDP2 write (vdp_wr of the new epoch is latched at slot 0).
+			// The READ waits for a half without VDP2 write data (w_wh of the new epoch is latched at slot 0).
 			if (g_act_r) begin
 				{ras_n, cas_n, we_n} <= ACT; ba <= {~gv, gb}; a <= g_addr[22:10];
 				cst <= C_RW; c_bk <= gb; c_col <= g_addr[9:1]; c_gv <= gv;
