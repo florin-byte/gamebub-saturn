@@ -77,7 +77,7 @@ object SaturnSources {
     val original = try source.getLines().map(_.trim).filter(s => s.nonEmpty && !s.startsWith("#")).toVector finally source.close()
     original.filterNot(s => s == "saturn_synth_top.sv" || s.endsWith("vdp1_fb.sv"))
       .map(s => s"$base/${s.replace("../Saturn_MiSTer/rtl/", "../rtl/")}") ++
-      Seq("saturn_trace.sv", "saturn_sndcap.sv", "saturn_gap.sv", "saturn_video.sv", "saturn_diag.sv", "saturn_sdram.sv", "saturn_mem_arbiter.sv", "saturn_sram_fb.sv", "gb_saturn_cdd.sv", "gb_cd_ring.sv", "saturn_gb_top.sv").map(s => s"$base/../gb/$s")
+      Seq("saturn_trace.sv", "saturn_sndcap.sv", "saturn_gap.sv", "saturn_video.sv", "saturn_diag.sv", "saturn_vcprobe.sv", "saturn_sdram.sv", "saturn_mem_arbiter.sv", "saturn_sram_fb.sv", "gb_saturn_cdd.sv", "gb_cd_ring.sv", "saturn_gb_top.sv").map(s => s"$base/../gb/$s")
   }
   // Chisel copies external files by basename. SH7034/SH7604/SCU contain
   // different RAM/MULT/INTC modules with identical filenames: give each

@@ -114,6 +114,10 @@ module saturn_sdram #(
 	output reg         ref_overdue,    // sticky: more than REF_LIM refreshes owed (the 64 ms of a row may be exceeded)
 	output     [11:0]  dbg_ref_debt,
 	output reg [11:0]  dbg_ref_max = '0,   // GB-256: largest number of refreshes owed since init
+	// GB-279 diagnostics: schedule epochs of the last field, and how many of them had no VDP2 access
+	input              dbg_vbl,        // 1 = vertical blank (level, from the core clock domain)
+	output reg [15:0]  dbg_ep_vbl = '0, dbg_idle_vbl = '0,   // in the vertical blank
+	output reg [19:0]  dbg_ep_act = '0, dbg_idle_act = '0,   // in the shown lines
 	output reg [31:0] scsp_rd_late=0, scsp_latency_max=0,
 	output reg         scsp_overrun,   // sticky: request edge before previous completion
 
@@ -731,6 +735,23 @@ module saturn_sdram #(
 				s_gen <= ~s_gen; s_age <= '0;                  // the previous read is now an older generation
 				if (s_wait) begin dout2 <= stg2; s_wait <= 0; end
 			end
+		end
+	end
+
+	// GB-279 diagnostics. One count per epoch, taken at the slot where a refresh would start (vdp_idle is
+	// settled there). Handed over at the end of the vertical blank. No effect on the schedule.
+	reg        dv = 0, dv_d = 0;
+	reg [15:0] c_ep_vbl = '0, c_idle_vbl = '0;
+	reg [19:0] c_ep_act = '0, c_idle_act = '0;
+	always @(posedge clk) begin
+		dv <= dbg_vbl; dv_d <= dv;
+		if (adv && run && sl == 4'(REF_SLOT)) begin
+			if (dv) begin c_ep_vbl <= c_ep_vbl + 16'd1; if (vdp_idle) c_idle_vbl <= c_idle_vbl + 16'd1; end
+			else    begin c_ep_act <= c_ep_act + 20'd1; if (vdp_idle) c_idle_act <= c_idle_act + 20'd1; end
+		end
+		if (dv_d && !dv) begin
+			dbg_ep_vbl <= c_ep_vbl; dbg_idle_vbl <= c_idle_vbl; dbg_ep_act <= c_ep_act; dbg_idle_act <= c_idle_act;
+			c_ep_vbl <= '0; c_idle_vbl <= '0; c_ep_act <= '0; c_idle_act <= '0;
 		end
 	end
 endmodule

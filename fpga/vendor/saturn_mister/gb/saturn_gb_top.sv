@@ -16,7 +16,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 module saturn_gb_top #(
 	parameter bit SCSP_BANK3=1, // GB-255: the SCSP RAM is in SDRAM bank 3 (alone there except for the cartridge).
-	parameter bit DIAG=0,       // GB-265: 1 = build the passive diagnostics (saturn_diag, the 0x400 window). 0 = the window
+	parameter bit DIAG=1,       // GB-265: 1 = build the passive diagnostics (saturn_diag, the 0x400 window). 0 = the window
 	                            // reads zero and synthesis drops the probes that only fed it.
 	parameter bit SNDCAP=0,     // GB-253: 1 = build the capture buffer (saturn_sndcap, four block RAM tiles: sound,
 	                            // VDP2 write journal, frame journal). 0 = its tiles hold the RAM-H cache; 0x9000 reads zero.
@@ -559,6 +559,10 @@ module saturn_gb_top #(
 	wire [ 1:0] g_be;
 	wire        ref_overdue, scsp_overrun;
 	wire [11:0] dbg_ref_debt, dbg_ref_max;
+	// GB-279 diagnostics (host registers 0x0C0..0x108, read only, zero without DIAG)
+	wire [15:0] dbg_ep_vbl, dbg_idle_vbl;
+	wire [19:0] dbg_ep_act, dbg_idle_act;
+	wire [31:0] vcp_q [16];
     wire [31:0] scsp_rd_late,scsp_latency_max,rh_write_lost,rh_write_noedge;
 
 	saturn_sdram #(.SCSP_BANK3(SCSP_BANK3),.CL2(SDRAM_CL2)) sdram (
@@ -599,6 +603,8 @@ module saturn_gb_top #(
 		.ref_overdue(ref_overdue),
 		.dbg_ref_debt(dbg_ref_debt),
 		.dbg_ref_max(dbg_ref_max),
+		.dbg_vbl(~VBL_N), .dbg_ep_vbl(dbg_ep_vbl), .dbg_idle_vbl(dbg_idle_vbl),
+		.dbg_ep_act(dbg_ep_act), .dbg_idle_act(dbg_idle_act),
 		.scsp_overrun(scsp_overrun),
 
 		.SDRAM_CLK(sdram_clk),
@@ -911,6 +917,25 @@ module saturn_gb_top #(
 			R_GID2:    reg_q = game_id[63:32];
 			R_GID3:    reg_q = game_id[31:0];
 			R_AREA:    reg_q = {24'd0, area_symbol};
+			10'h030:   reg_q = vcp_q[0];
+			10'h031:   reg_q = vcp_q[1];
+			10'h032:   reg_q = vcp_q[2];
+			10'h033:   reg_q = vcp_q[3];
+			10'h034:   reg_q = vcp_q[4];
+			10'h035:   reg_q = vcp_q[5];
+			10'h036:   reg_q = vcp_q[6];
+			10'h037:   reg_q = vcp_q[7];
+			10'h038:   reg_q = vcp_q[8];
+			10'h039:   reg_q = vcp_q[9];
+			10'h03A:   reg_q = vcp_q[10];
+			10'h03B:   reg_q = vcp_q[11];
+			10'h03C:   reg_q = vcp_q[12];
+			10'h03D:   reg_q = vcp_q[13];
+			10'h03E:   reg_q = vcp_q[14];
+			10'h03F:   reg_q = vcp_q[15];
+			10'h040:   reg_q = {dbg_idle_vbl, dbg_ep_vbl};
+			10'h041:   reg_q = {12'd0, dbg_ep_act};
+			10'h042:   reg_q = {12'd0, dbg_idle_act};
 			default:   reg_q = 32'd0;
 		endcase
 	end
@@ -1283,7 +1308,9 @@ saturn_diag #(.CORE_ID(CORE_ID),.SNAP0_MS(DIAG_SNAP0_MS),.SNAP1_MS(DIAG_SNAP1_MS
     .snd_we(gb_snd_we),.snd_addr(gb_snd_addr),.cdr_probe({cdr_long_runs,16'd0,cdr_run_max}),.cd_loss(gb_cdloss),
     .read_index(10'((host_address-32'h400)>>2)),.read_data(gb_diag_q)
 );
+saturn_vcprobe vcprobe(.clk(clk_core),.rst(reset || rst_sys),.vbl_n(VBL_N),.mem_wait_n(MEM_WAIT_N),.v1f(gb_vdp1f),.q(vcp_q));
 end else begin : g_nodiag
     assign gb_diag_q = 32'd0;
+    for (genvar gi = 0; gi < 16; gi++) begin : g_vcp0 assign vcp_q[gi] = 32'd0; end
 end endgenerate
 endmodule
