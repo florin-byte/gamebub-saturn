@@ -45,6 +45,9 @@ module tb_vcprobe;
 		rst = 0;
 		wait (field == 9);
 		repeat (10) @(posedge clk);
+		// the host reads after it has halted the core: the words must survive the reset
+		rst = 1;
+		repeat (20) @(posedge clk);
 		// the second window handed over
 		check("field length", {12'd0, q[0][19:0]}, 32'd1000);
 		check("change late/early", q[1], {16'd1, 16'd1});

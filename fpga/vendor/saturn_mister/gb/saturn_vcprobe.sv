@@ -12,7 +12,8 @@
 // The margin of an early event is measured against the length of the previous field.
 //
 // Statistics are kept per window of 2^WLOG fields and handed over whole at the window's end, so what the host
-// reads when the core is stopped is a complete window of play, not a partial one.
+// reads when the core is stopped is a complete window of play, not a partial one. The reset clears the running
+// counts but not the handed-over words: the host reads them after it has halted (and so reset) the core.
 //
 // Words (32 bits each), q[i]:
 //    0  {window number [11:0], field length in core clocks [19:0]}
@@ -64,6 +65,7 @@ module saturn_vcprobe #(
 	wire        is_early = (flen > since) && (left <= 20'(WIN));
 
 	integer k;
+	initial for (k = 0; k < 16; k = k + 1) q[k] = '0;
 	always @(posedge clk) begin
 		vbl_d <= vbl_n; fcm_d <= fcm; fct_d <= fct; ptm_d <= ptm;
 		if (rst) begin
@@ -72,7 +74,7 @@ module saturn_vcprobe #(
 			for (k = 0; k < 3; k = k + 1) begin
 				n_late[k] <= '0; n_early[k] <= '0; n_far[k] <= '0; mx_late[k] <= '0; mn_early[k] <= '1;
 			end
-			for (k = 0; k < 16; k = k + 1) q[k] <= '0;
+			// q is not cleared: the host halts the core (which resets it) before it reads the words
 		end else begin
 			if (~&since) since <= since + 20'd1;
 			if (!vbl_n) begin t_vbl <= t_vbl + 32'd1; if (!mem_wait_n) w_vbl <= w_vbl + 32'd1; end
