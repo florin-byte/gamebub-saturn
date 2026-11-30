@@ -173,6 +173,60 @@
           "value": "0x800"
         }
       ]
+    },
+    {
+      "id": 11,
+      "label": "Late VDP1 requests",
+      "address": "0x4c",
+      "mask": "0xfffffffe",
+      "type": "list",
+      "default": "0x0",
+      "items": [
+        {
+          "label": "On",
+          "value": "0x0"
+        },
+        {
+          "label": "Off",
+          "value": "0x1"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "label": "Fast VDP1 drawing",
+      "address": "0x4c",
+      "mask": "0xfffff0ff",
+      "type": "list",
+      "default": "0x0",
+      "items": [
+        {
+          "label": "On",
+          "value": "0x0"
+        },
+        {
+          "label": "Off",
+          "value": "0xf00"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "label": "VDP1 start wait",
+      "address": "0x4c",
+      "mask": "0xffffbfff",
+      "type": "list",
+      "default": "0x0",
+      "items": [
+        {
+          "label": "On",
+          "value": "0x0"
+        },
+        {
+          "label": "Off",
+          "value": "0x4000"
+        }
+      ]
     }
   ]
 }

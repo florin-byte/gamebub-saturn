@@ -16,7 +16,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 module saturn_gb_top #(
 	parameter bit SCSP_BANK3=1, // GB-255: the SCSP RAM is in SDRAM bank 3 (alone there except for the cartridge).
-	parameter bit DIAG=1,       // GB-265: 1 = build the passive diagnostics (saturn_diag, the 0x400 window). 0 = the window
+	parameter bit DIAG=0,       // GB-265: 1 = build the passive diagnostics (saturn_diag, the 0x400 window). 0 = the window
 	                            // reads zero and synthesis drops the probes that only fed it.
 	parameter bit SNDCAP=0,     // GB-253: 1 = build the capture buffer (saturn_sndcap, four block RAM tiles: sound,
 	                            // VDP2 write journal, frame journal). 0 = its tiles hold the RAM-H cache; 0x9000 reads zero.
