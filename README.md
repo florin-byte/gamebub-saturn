@@ -7,8 +7,9 @@ contributors) ported to Eli's Game Bub framework. It is not an official Game Bub
 I want to be honest about what this is. It is a port that works, a bit past a proof of concept: the BIOS, CD games
 with data and audio tracks, sound, saves and the settings below all work on my console. It is not perfect and it is
 not finished. The Saturn is a big machine for this FPGA and the port was hard, so in some games you can still meet
-things I have not seen: a graphics glitch, a film that flickers, a game that does not start. I tested it with a few
-games, not with the Saturn library. The ones I tested all run.
+things I have not seen: a graphics glitch, a film that flickers, a game that does not start. I tested it with the
+games listed in [What works and what does not](#what-works-and-what-does-not), not with the Saturn library. The
+ones I tested all run.
 
 **It runs on rev2. There is no rev4 build**, because I only have rev2 consoles and I cannot promise something I
 have never seen running. It should be possible, and the section [Rev4](#rev4) says what somebody with a rev4 has to
@@ -75,6 +76,11 @@ Tested on my rev2:
 - The Saturn's clock is set from the console's clock every time the core starts.
 - NTSC and PAL games, each at its own speed.
 - Changing the disc from the menu (Next disc).
+
+Games I tested: Daytona USA, Die Hard Arcade, Dragon Force, Duke Nukem 3D, Saturn Bomberman, Sega Touring Car
+Championship, Virtua Cop 2, Virtua Fighter, Croc: Legend of the Gobbos, Earthworm Jim, Baku Baku Animal, Bust-A-Move
+3, Alien Trilogy, Doom, Decathlete, Hang-On GP, Marvel Super Heroes, Virtua Fighter Remix, Arcade's Greatest Hits:
+The Atari Collection.
 
 Not supported:
 
