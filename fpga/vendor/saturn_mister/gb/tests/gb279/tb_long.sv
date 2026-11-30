@@ -77,7 +77,7 @@ module tb_long;
 	logic clk = 0;
 	always #1 clk = ~clk;
 
-	int  cfg_long = 1, cfg_vdp = 0, cfg_n = 20000;
+	int  cfg_long = 1, cfg_vdp = 0, cfg_n = 20000, cfg_rhc = 0;
 	logic init = 1, rst = 1, vrd = 0, long_en = 1;
 	wire  ready;
 
@@ -124,7 +124,7 @@ module tb_long;
 	saturn_mem_arbiter arb (
 		.clk(clk), .rst(rst), .sdram_ready(ready),
 		.ramh_addr(ramh_addr), .ramh_din(ramh_din), .ramh_wr(ramh_wr), .ramh_rd(ramh_rd), .ramh_burst(1'b0),
-		.ramh_rfs(1'b0), .rhc_cfg(3'd0), .ramh_dout(ramh_dout), .ramh_busy(ramh_busy),
+		.ramh_rfs(1'b0), .rhc_cfg(3'(cfg_rhc)), .ramh_dout(ramh_dout), .ramh_busy(ramh_busy),
 		.raml_addr(21'd0), .raml_din(16'd0), .raml_wr(2'd0), .raml_rd(1'b0), .raml_dout(), .raml_busy(),
 		.vdp1vram_addr(18'd0), .vdp1vram_din(16'd0), .vdp1vram_wr(2'd0), .vdp1vram_rd(1'b0), .vdp1vram_blen(9'd0),
 		.vdp1vram_bdir(1'b0), .vdp1vram_pfa(18'd0), .vdp1vram_pft(1'b0), .vdp1vram_dout(), .vdp1vram_busy(),
@@ -210,6 +210,7 @@ module tb_long;
 		void'($value$plusargs("long=%d", cfg_long));
 		void'($value$plusargs("vdp=%d", cfg_vdp));
 		void'($value$plusargs("n=%d", cfg_n));
+		void'($value$plusargs("rhc=%d", cfg_rhc));   // rhc_cfg: 0 = 64 KB, 6 = 32 KB
 		long_en = (cfg_long != 0);
 		for (int i = 0; i < 8; i++) hist[i] = 0;
 		repeat (16) @(posedge clk);
@@ -247,8 +248,8 @@ module tb_long;
 		if (rh_write_lost != 0) begin $display("FAIL: %0d CPU writes lost", rh_write_lost); errors++; end
 		if (scsp_overrun || sync_late != 0 || ref_overdue) begin $display("FAIL: controller flags"); errors++; end
 		if (mem.errors != 0)  begin $display("FAIL: %0d SDRAM protocol errors", mem.errors); errors++; end
-		$display("RESULT long=%0d vdp=%0d reads=%0d writes=%0d hits=%0d misses=%0d miss_clocks mean=%0.1f min=%0d max=%0d (core clocks mean %0.1f) long_reads=%0d",
-			cfg_long, cfg_vdp, reads, writes, hits, misses, misses ? real'(miss_clk) / misses : 0.0, miss_min, miss_max,
+		$display("RESULT rhc=%0d long=%0d vdp=%0d reads=%0d writes=%0d hits=%0d misses=%0d miss_clocks mean=%0.1f min=%0d max=%0d (core clocks mean %0.1f) long_reads=%0d",
+			cfg_rhc, cfg_long, cfg_vdp, reads, writes, hits, misses, misses ? real'(miss_clk) / misses : 0.0, miss_min, miss_max,
 			misses ? real'(miss_clk) / misses / 2.0 : 0.0, n_long);
 		$display("HIST clocks 0-7:%0d 8-15:%0d 16-23:%0d 24-31:%0d 32-39:%0d 40-47:%0d 48-55:%0d 56+:%0d",
 			hist[0], hist[1], hist[2], hist[3], hist[4], hist[5], hist[6], hist[7]);

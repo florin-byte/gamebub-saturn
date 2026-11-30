@@ -331,7 +331,7 @@ module saturn_mem_arbiter #(
 	input              ramh_rd,
 	input              ramh_burst,       // RAMH_BURST: SCU sequential access hint
 	input              ramh_rfs,         // RAMH_RFS: unused, the controller refreshes by itself
-	input      [ 2:0]  rhc_cfg,          // RAM-H cache: [0] prefetch off, [2:1] 0 = 32 KB, 1 = 4 KB, 2 = two lines, 3 = 16 KB
+	input      [ 2:0]  rhc_cfg,          // RAM-H cache: [0] prefetch off, [2:1] 0 = 64 KB, 1 = 4 KB, 2 = two lines, 3 = 32 KB
 	output     [31:0]  ramh_dout,
 	output             ramh_busy,
 
@@ -444,20 +444,20 @@ module saturn_mem_arbiter #(
 	reg fl_ramh = 0, fl_raml = 0, fl_vram = 0, fl_cdr = 0, fl_ring = 0, fl_cart = 0;
 
 	// ============================================================ RAMH
-	// write FIFO (8 longs) + GB-248: a 2-way set-associative read cache in block RAM (512 sets, 32-byte
-	// lines, valid per 16-byte half = 32 KB since GB-253) in place of the single 16-byte line buffer. Same client
+	// write FIFO (8 longs) + GB-248: a 2-way set-associative read cache in block RAM (1024 sets, 32-byte
+	// lines, valid per 16-byte half = 64 KB since GB-279; 32 KB since GB-253) in place of the single 16-byte line buffer. Same client
 	// contract: a read is a rising edge of ramh_rd; busy is honoured for the first long of an SH-2 line
 	// fill only, the other three longs of that 16-byte half follow at a fixed cadence and are answered
 	// from the cache (data one clk after the edge). A miss fills the whole 16-byte half (four generic
 	// reads, the demanded long first) before busy falls. After a demand fill the next half is fetched
 	// in idle generic slots (C_PF). CPU writes go to the FIFO and update a cached long in place; a write
 	// into the half being filled restarts that fill. Host writes, reset and a configuration change clear
-	// every valid bit (512-clk sweep).
+	// every valid bit (1024-clk sweep).
 	//
 	// One sequencer does every tag access, one per clk: lookups read the set in S_IDLE and act on the
 	// registered entry one clk later, so nothing ever reads a tag entry in the clk it is written.
-	// rhc_cfg: [0] next-half prefetch off, [2:1] sets used: 0 = 512 (32 KB), 1 = 64 (4 KB), 2 = 1 (two lines),
-	// 3 = 256 (16 KB).
+	// rhc_cfg: [0] next-half prefetch off, [2:1] sets used: 0 = 1024 (64 KB), 1 = 64 (4 KB), 2 = 1 (two lines),
+	// 3 = 512 (32 KB, the size before GB-279).
 	reg         rh_rd_old = 0, rh_wr_old = 0;
 	wire        rh_rd_edge = ramh_rd & ~rh_rd_old;
 	wire        rh_wr_edge = (|ramh_wr) & ~rh_wr_old;
@@ -480,21 +480,21 @@ module saturn_mem_arbiter #(
 
 	// ---- configuration
 	reg  [ 2:0] rc_cfg = 3'b000;
-	wire [ 8:0] rc_msk = (rc_cfg[2:1] == 2'd0) ? 9'h1FF : (rc_cfg[2:1] == 2'd1) ? 9'h03F :
-	                     (rc_cfg[2:1] == 2'd3) ? 9'h0FF : 9'h000;
+	wire [ 9:0] rc_msk = (rc_cfg[2:1] == 2'd0) ? 10'h3FF : (rc_cfg[2:1] == 2'd1) ? 10'h03F :
+	                     (rc_cfg[2:1] == 2'd3) ? 10'h1FF : 10'h000;
 	wire        rc_pfen = RAMH_PREFETCH & ~rc_cfg[0];
 
-	// ---- data: 8192 x 32 = {way, set[8:0], long[2:0]}, two block RAMs per byte lane (GB-253: 32 KB)
-	(* ram_style = "block" *) reg [7:0] rcd0 [8192];
-	(* ram_style = "block" *) reg [7:0] rcd1 [8192];
-	(* ram_style = "block" *) reg [7:0] rcd2 [8192];
-	(* ram_style = "block" *) reg [7:0] rcd3 [8192];
+	// ---- data: 16384 x 32 = {way, set[9:0], long[2:0]}, four block RAMs per byte lane (GB-279: 64 KB)
+	(* ram_style = "block" *) reg [7:0] rcd0 [16384];
+	(* ram_style = "block" *) reg [7:0] rcd1 [16384];
+	(* ram_style = "block" *) reg [7:0] rcd2 [16384];
+	(* ram_style = "block" *) reg [7:0] rcd3 [16384];
 	reg  [31:0] rc_q = '0;
 
 	// ---- tags: per set {v1[1:0], tag1[14:0], v0[1:0], tag0[14:0]} (tag = the line, addr[19:5]) + LRU bit
-	(* ram_style = "distributed" *) reg [33:0] rct [512];
-	(* ram_style = "distributed" *) reg        rcl [512];
-	initial for (int i = 0; i < 512; i++) begin rct[i] = '0; rcl[i] = 1'b0; end
+	(* ram_style = "distributed" *) reg [33:0] rct [1024];
+	(* ram_style = "distributed" *) reg        rcl [1024];
+	initial for (int i = 0; i < 1024; i++) begin rct[i] = '0; rcl[i] = 1'b0; end
 	reg  [33:0] t_q = '0;
 	reg         l_q = 0;
 
@@ -507,7 +507,7 @@ module saturn_mem_arbiter #(
 	reg  [19:2] rd_a = '0;             // address of the last read edge
 	reg         rd_m4 = 0;             // GB-253: it was answered from the on-chip first 4 KB
 	wire        m4_rd;
-	reg  [ 8:0] rd_sq = '0;            // its set, with the mask of the hit that answers it
+	reg  [ 9:0] rd_sq = '0;            // its set, with the mask of the hit that answers it
 	reg         rd_req = 0;            // lookup pending
 	reg         rd_wait = 0;           // waits for the demand fill
 	reg         rd_rel = 0;            // cur_* now describe the line: release busy
@@ -527,7 +527,7 @@ module saturn_mem_arbiter #(
 	reg         f_pf = 0;              // prefetch (nobody waits for it)
 	reg  [14:0] f_line = '0;
 	reg         f_half = 0;
-	reg  [ 8:0] f_set = '0;
+	reg  [ 9:0] f_set = '0;
 	reg         f_way = 0;
 	reg  [33:0] f_ent = '0;            // the set's tag entry as written at set-up
 	reg  [ 3:0] f_iss = '0, f_got = '0;
@@ -558,9 +558,9 @@ module saturn_mem_arbiter #(
 	// decides and writes. t_q is held outside Q_IDLE, so Q_X3 still sees the entry.
 	reg         k_pf = 0, k_e0 = 0, k_e1 = 0, k_half = 0, k_cur = 0;
 	reg  [14:0] k_line = '0;
-	reg  [ 8:0] k_set = '0;
+	reg  [ 9:0] k_set = '0;
 	reg  [ 2:0] sq = Q_SWEEP;
-	reg  [ 8:0] sw_i = '0;
+	reg  [ 9:0] sw_i = '0;
 	reg         sweep_req = 1;
 
 	wire [14:0] a_line = ramh_addr[19:5];
@@ -572,17 +572,17 @@ module saturn_mem_arbiter #(
 
 	// data read port: the live address at a read edge, the latched one afterwards
 	wire [19:2] rc_ra  = rh_rd_edge ? ramh_addr : rd_a;
-	wire [12:0] rc_rad = {cur_way, rh_rd_edge ? (ramh_addr[13:5] & rc_msk) : rd_sq, rc_ra[4:2]};
+	wire [13:0] rc_rad = {cur_way, rh_rd_edge ? (ramh_addr[14:5] & rc_msk) : rd_sq, rc_ra[4:2]};
 
 	// tag read address for the lookup chosen in Q_IDLE
 	wire        go_w  = wu_req;
 	wire        go_fe = fe_req & ~wu_req & ~rh_wr_edge;
 	wire        go_r  = rd_req & ~wu_req & ~fe_req;
 	wire        go_p  = pf_req & ~wu_req & ~fe_req & ~rd_req & ~rd_wait & ~f_act & ~rh_rd_edge & ~rh_wr_edge;
-	wire [ 8:0] wu_set = wu_a[13:5] & rc_msk;
-	wire [ 8:0] rd_set = rd_a[13:5] & rc_msk;
-	wire [ 8:0] pf_set = pf_line[8:0] & rc_msk;
-	wire [ 8:0] t_ra = go_w ? wu_set : go_r ? rd_set : pf_set;
+	wire [ 9:0] wu_set = wu_a[14:5] & rc_msk;
+	wire [ 9:0] rd_set = rd_a[14:5] & rc_msk;
+	wire [ 9:0] pf_set = pf_line[9:0] & rc_msk;
+	wire [ 9:0] t_ra = go_w ? wu_set : go_r ? rd_set : pf_set;
 
 	// decode of the registered tag entry
 	wire [14:0] t_tag0 = t_q[14:0],  t_tag1 = t_q[31:17];
@@ -622,7 +622,7 @@ module saturn_mem_arbiter #(
 	// data write port: a fill long, else the pending CPU update
 	wire        rc_wf  = rh_ret_ok;
 	wire        rc_wu  = upd_v & ~rc_wf;
-	wire [12:0] rc_wad = rc_wf ? {f_way, f_set, f_half, rh_retk} : {upd_way, wu_set, wu_a[4:2]};
+	wire [13:0] rc_wad = rc_wf ? {f_way, f_set, f_half, rh_retk} : {upd_way, wu_set, wu_a[4:2]};
 	wire [31:0] rc_wd  = rc_wf ? ret_d : wu_d;
 	wire [ 3:0] rc_wbe = rc_wf ? 4'hF : (rc_wu ? wu_be : 4'h0);
 
@@ -663,7 +663,7 @@ module saturn_mem_arbiter #(
 
 	// tag / LRU write, decided by the sequencer
 	logic        t_we, l_we, l_wd;
-	logic [ 8:0] t_wa;
+	logic [ 9:0] t_wa;
 	logic [33:0] t_wd;
 	always_comb begin
 		t_we = 0; t_wa = sw_i; t_wd = '0; l_we = 0; l_wd = 0;
@@ -725,8 +725,8 @@ module saturn_mem_arbiter #(
 		// sequencer
 		case (sq)
 			Q_SWEEP: begin
-				sw_i <= sw_i + 9'd1;
-				if (sw_i == 9'h1FF) sq <= Q_IDLE;
+				sw_i <= sw_i + 10'd1;
+				if (sw_i == 10'h3FF) sq <= Q_IDLE;
 			end
 			Q_IDLE: begin
 				if (sweep_req) begin
@@ -760,13 +760,13 @@ module saturn_mem_arbiter #(
 				sq <= Q_X3; k_pf <= 0;
 				k_e0 <= (t_tag0 == rd_line); k_e1 <= (t_tag1 == rd_line);
 				k_line <= rd_line; k_half <= rd_half; k_set <= rd_set;
-				k_cur <= cur_v && (cur_line[8:0] & rc_msk) == rd_set;
+				k_cur <= cur_v && (cur_line[9:0] & rc_msk) == rd_set;
 			end
 			Q_P2: begin
 				sq <= Q_X3; k_pf <= 1; pf_req <= 0;
 				k_e0 <= (t_tag0 == pf_line); k_e1 <= (t_tag1 == pf_line);
 				k_line <= pf_line; k_half <= pf_half; k_set <= pf_set;
-				k_cur <= cur_v && (cur_line[8:0] & rc_msk) == pf_set;
+				k_cur <= cur_v && (cur_line[9:0] & rc_msk) == pf_set;
 			end
 			Q_X3: begin
 				sq <= Q_IDLE;
@@ -816,7 +816,7 @@ module saturn_mem_arbiter #(
 
 		// CPU read
 		if (rh_rd_edge) begin
-			rd_a <= ramh_addr; rd_sq <= ramh_addr[13:5] & rc_msk;
+			rd_a <= ramh_addr; rd_sq <= ramh_addr[14:5] & rc_msk;
 			rd_m4 <= m4_rd;
 			if (!rh_fast && !m4_rd) begin
 				rh_busy_r <= 1; rd_req <= 1; rd_wait <= 0; rd_rel <= 0;

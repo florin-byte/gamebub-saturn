@@ -11,9 +11,11 @@ if ! verilator --binary --timing -Wno-fatal -Wno-WIDTH -Wno-CASEINCOMPLETE -Wno-
     exit 1
 fi
 fail=0
-for vdp in 0 2 1; do for long in 0 1; do
-    "$obj/Vtb_long" +long=$long +vdp=$vdp +n="${N:-20000}" 2>&1 | grep -v '^- ' > "$obj/run_${vdp}_${long}.txt"
-    grep -E '^(RESULT|HIST|FAIL|MODEL)' "$obj/run_${vdp}_${long}.txt" | head -14
-    grep -q '^PASS$' "$obj/run_${vdp}_${long}.txt" || { echo "NOT PASSED: vdp=$vdp long=$long"; fail=1; }
-done; done
+# rhc: the cache size (rhc_cfg), 0 = 64 KB, 6 = 32 KB
+for rhc in 0 6; do for vdp in 0 2 1; do for long in 0 1; do
+    f="$obj/run_${rhc}_${vdp}_${long}.txt"
+    "$obj/Vtb_long" +rhc=$rhc +long=$long +vdp=$vdp +n="${N:-20000}" 2>&1 | grep -v '^- ' > "$f"
+    grep -E '^(RESULT|FAIL|MODEL)' "$f" | head -12
+    grep -q '^PASS$' "$f" || { echo "NOT PASSED: rhc=$rhc vdp=$vdp long=$long"; fail=1; }
+done; done; done
 exit $fail

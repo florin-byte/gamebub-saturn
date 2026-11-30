@@ -245,6 +245,24 @@
           "value": "0x1000"
         }
       ]
+    },
+    {
+      "id": 15,
+      "label": "RAM-H cache",
+      "address": "0x20",
+      "mask": "0xffff3fff",
+      "type": "list",
+      "default": "0x0",
+      "items": [
+        {
+          "label": "64 KB",
+          "value": "0x0"
+        },
+        {
+          "label": "32 KB",
+          "value": "0xc000"
+        }
+      ]
     }
   ]
 }
