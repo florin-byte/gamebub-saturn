@@ -349,6 +349,9 @@ module saturn_mem_arbiter #(
 	input      [ 1:0]  vdp1vram_wr,
 	input              vdp1vram_rd,
 	input      [ 8:0]  vdp1vram_blen,
+	input              vdp1vram_bdir,    // rev2 fix2: with a length: the VDP1 reads that row from its end
+	input      [18:1]  vdp1vram_pfa,     // rev2 fix3: the next command's line, named by ...
+	input              vdp1vram_pft,     // ... a toggle of this
 	output     [15:0]  vdp1vram_dout,
 	output             vdp1vram_busy,
 
@@ -421,13 +424,13 @@ module saturn_mem_arbiter #(
 	logic [22:0]   rq_a   [NC];
 	logic [15:0]   rq_d   [NC];
 	logic [ 1:0]   rq_be  [NC];
-	logic [10:0]   rq_aux [NC];
+	logic [11:0]   rq_aux [NC];          // rev2 fix3: 12 bits (bit 11: the VDP1 line buffer)
 	wire  [NC-1:0] gnt;
 
 	// returned read pair (one register after the second g_rvalid)
 	reg         ret_v = 0;
 	reg  [ 2:0] ret_cli = '0;
-	reg  [10:0] ret_aux = '0;
+	reg  [11:0] ret_aux = '0;
 	reg  [31:0] ret_d = '0;
 
 	// host-write flushes per region
@@ -584,14 +587,14 @@ module saturn_mem_arbiter #(
 	assign rq_a[C_RAMH]   = rh_wop ? {4'h1, rh_fa, rh_w_lo} : {4'h1, f_line, f_half, f_k, 1'b0};
 	assign rq_d[C_RAMH]   = rh_w_lo ? rh_fd[15:0] : rh_fd[31:16];
 	assign rq_be[C_RAMH]  = rh_w_lo ? rh_fbe[1:0] : rh_fbe[3:2];
-	assign rq_aux[C_RAMH] = {9'd0, f_k};
+	assign rq_aux[C_RAMH] = {10'd0, f_k};
 
 	assign rq[C_PF]       = ~rst & f_want & f_pf;
 	assign rq_we[C_PF]    = 1'b0;
 	assign rq_a[C_PF]     = {4'h1, f_line, f_half, f_k, 1'b0};
 	assign rq_d[C_PF]     = '0;
 	assign rq_be[C_PF]    = '0;
-	assign rq_aux[C_PF]   = {9'd0, f_k};
+	assign rq_aux[C_PF]   = {10'd0, f_k};
 
 	wire        rh_rgnt   = (gnt[C_RAMH] & ~rh_wop) | gnt[C_PF];
 	wire        rh_ret    = ret_v && ret_cli == C_RAMH;
@@ -860,12 +863,19 @@ module saturn_mem_arbiter #(
 	reg  [ 8:0] vr_bl = '0;
 	reg  [18:0] vr_te = '0;                               // last word of the burst
 	reg  [17:0] vr_tc = '0;                               // last pair the cache can hold
+	reg         vc_down = 0, vr_dn = 0, vr_pre = 0;      // rev2 fix2: the range is fetched from its end; the waiting read has a length (a pre-read)
+	reg  [17:0] vc_top = '0;                              // rev2 fix2: the first pair of a range fetched from its end
 
 	wire        va_rng = (vdp1vram_addr >= vc_lo) && (vdp1vram_addr <= vc_hi);
 	wire        v_hit  = vc_valid && ((|vdp1vram_blen)
 	                     ? (vc_burst && vdp1vram_addr == vc_ra && vdp1vram_blen == vc_rb)
 	                     : va_rng);
-	wire        v_avl  = ({1'b0, vdp1vram_addr[18:2]} < vc_avl);
+	// rev2 fix2: a range fetched from its end fills from vc_top down and vc_avl is then its lowest pair in; a pre-read
+	// (a read with a length: the VDP1 does not use its word) of such a range needs any pair in.
+	wire        v_avl  = vc_down ? ((|vdp1vram_blen) ? (vc_avl <= vc_top) : ({1'b0, vdp1vram_addr[18:2]} >= vc_avl))
+	                             : ({1'b0, vdp1vram_addr[18:2]} < vc_avl);
+	wire        vr_in  = vc_down ? (vr_pre ? (vc_avl <= vc_top) : ({1'b0, vr_want} >= vc_avl))
+	                             : ({1'b0, vr_want} < vc_avl);
 
 	// range of a new fetch (from registered values, second set-up cycle)
 	logic [18:1] vn_lo, vn_hi;
@@ -880,35 +890,55 @@ module saturn_mem_arbiter #(
 		end
 	end
 
-	wire        vc_ret_ok = ret_v && ret_cli == C_VRAM && ret_aux[10:8] == vc_gen;
+	wire        vc_ret_ok = ret_v && ret_cli == C_VRAM && !ret_aux[11] && ret_aux[10:8] == vc_gen;
+	// rev2 fix3: the line buffer: the next command's 16-word line, named by the VDP1 (vdp1vram_pft toggles), fetched
+	// pair by pair (pairs 0-7 in order) after the main range's own fetch, read like the main range.
+	reg         lb_valid = 0, lb_act = 0, pf_old = 0, vr_lb = 0;
+	reg  [18:5] lb_line = '0;
+	reg  [ 2:0] lb_iss = '0, lb_gen = '0;
+	reg  [ 3:0] lb_avl = '0;                              // pairs in (0..8)
+	wire        pf_edge   = vdp1vram_pft != pf_old;
+	wire        lb_hit    = lb_valid && (vdp1vram_addr[18:5] == lb_line);
+	wire        lb_ret_ok = ret_v && ret_cli == C_VRAM && ret_aux[11] && ret_aux[10:8] == lb_gen;
+	(* ram_style = "distributed" *) reg [31:0] lb_mem [8];
+	reg  [31:0] lb_q = '0;
 	(* ram_style = "block" *) reg [31:0] vc_mem [256];
 	reg  [31:0] vc_q = '0;
 	always @(posedge clk) begin
 		if (vc_ret_ok) vc_mem[ret_aux[7:0]] <= ret_d;
 		vc_q <= vc_mem[vdp1vram_addr[9:2]];
+		if (lb_ret_ok) lb_mem[ret_aux[2:0]] <= ret_d;
+		lb_q <= lb_mem[vdp1vram_addr[4:2]];
 	end
 
-	assign rq[C_VRAM]     = ~rst & (vr_wop | vc_act);
+	assign rq[C_VRAM]     = ~rst & (vr_wop | vc_act | lb_act);
 	assign rq_we[C_VRAM]  = vr_wop;
-	assign rq_a[C_VRAM]   = vr_wop ? {5'b01000, vr_fa} : {5'b01000, vc_iss[16:0], 1'b0};
+	assign rq_a[C_VRAM]   = vr_wop ? {5'b01000, vr_fa} : vc_act ? {5'b01000, vc_iss[16:0], 1'b0} : {5'b01000, lb_line, lb_iss, 1'b0};
 	assign rq_d[C_VRAM]   = vr_fd;
 	assign rq_be[C_VRAM]  = vr_fbe;
-	assign rq_aux[C_VRAM] = {vc_gen, vc_iss[7:0]};
+	assign rq_aux[C_VRAM] = vc_act ? {1'b0, vc_gen, vc_iss[7:0]} : {1'b1, lb_gen, 5'd0, lb_iss};
 
 	always @(posedge clk) begin
 		vr_rd_old <= vdp1vram_rd;
 		vr_wr_old <= |vdp1vram_wr;
 
 		if (gnt[C_VRAM] && !vr_wop) begin
-			vc_iss <= vc_iss + 18'd1;
-			if (vc_iss + 18'd1 == vc_end) vc_act <= 0;
+			if (vc_act) begin
+				vc_iss <= vc_down ? vc_iss - 18'd1 : vc_iss + 18'd1;
+				if ((vc_down ? vc_iss - 18'd1 : vc_iss + 18'd1) == vc_end) vc_act <= 0;
+			end else begin   // rev2 fix3: a line buffer pair
+				lb_iss <= lb_iss + 3'd1;
+				if (lb_iss == 3'd7) lb_act <= 0;
+			end
 		end
-		if (vc_ret_ok) vc_avl <= vc_avl + 18'd1;
+		if (lb_ret_ok) lb_avl <= lb_avl + 4'd1;
+		if (vc_ret_ok) vc_avl <= vc_down ? vc_avl - 18'd1 : vc_avl + 18'd1;
 
-		if (vr_wait && vc_valid && ({1'b0, vr_want} < vc_avl)) vr_wait <= 0;
+		if (vr_wait && (vr_lb ? (lb_valid && {1'b0, vr_want[4:2]} < lb_avl) : (vc_valid && vr_in))) vr_wait <= 0;
 		// a waiting read lost its fetch (write/flush in the range): fetch its line
-		if (vr_wait && !vc_valid && vr_new == 2'd0) begin
-			vr_a <= {vr_want, vr_lsb}; vr_bl <= '0; vr_new <= 2'd1;
+		if (vr_wait && (vr_lb ? !lb_valid : !vc_valid) && vr_new == 2'd0) begin
+			vr_a <= {vr_want, vr_lsb}; vr_bl <= '0; vr_new <= 2'd1; vr_dn <= 0; vr_lb <= 0;
+			vc_valid <= 0; vc_act <= 0; vc_gen <= vc_gen + 3'd1;
 		end
 
 		case (vr_new)
@@ -919,9 +949,10 @@ module saturn_mem_arbiter #(
 			end
 			2'd2: begin
 				vc_lo <= vn_lo; vc_hi <= vn_hi;
-				vc_iss <= {1'b0, vn_lo[18:2]};
-				vc_avl <= {1'b0, vn_lo[18:2]};
-				vc_end <= {1'b0, vn_hi[18:2]} + 18'd1;
+				vc_iss <= vr_dn ? {1'b0, vn_hi[18:2]} : {1'b0, vn_lo[18:2]};
+				vc_avl <= vr_dn ? {1'b0, vn_hi[18:2]} + 18'd1 : {1'b0, vn_lo[18:2]};
+				vc_end <= vr_dn ? {1'b0, vn_lo[18:2]} - 18'd1 : {1'b0, vn_hi[18:2]} + 18'd1;
+				vc_down <= vr_dn; vc_top <= {1'b0, vn_hi[18:2]};
 				vc_burst <= |vr_bl; vc_ra <= vr_a; vc_rb <= vr_bl;
 				vc_valid <= 1; vc_act <= 1;
 				vr_new <= 2'd0;
@@ -932,26 +963,40 @@ module saturn_mem_arbiter #(
 		if (vr_rd_edge) begin
 			vr_lsb  <= vdp1vram_addr[1];
 			vr_want <= vdp1vram_addr[18:2];
+			vr_pre  <= |vdp1vram_blen;
+			vr_lb   <= 0;
 			if (v_hit) begin
 				if (!v_avl) vr_wait <= 1;
+			end else if (!(|vdp1vram_blen) && lb_hit) begin   // rev2 fix3: from the line buffer
+				vr_lb <= 1;
+				if (!({1'b0, vdp1vram_addr[4:2]} < lb_avl)) vr_wait <= 1;
 			end else begin
 				vr_wait <= 1;
-				vr_a <= vdp1vram_addr; vr_bl <= vdp1vram_blen; vr_new <= 2'd1;
+				vr_a <= vdp1vram_addr; vr_bl <= vdp1vram_blen; vr_new <= 2'd1; vr_dn <= vdp1vram_bdir & (|vdp1vram_blen);
 				vc_valid <= 0; vc_act <= 0; vc_gen <= vc_gen + 3'd1;
 			end
 		end
 
 		// write into the cached range (ddram: dirty) or host write: drop the cache
+		pf_old <= vdp1vram_pft;
+		if (pf_edge && !(lb_valid && lb_line == vdp1vram_pfa[18:5]) && !(vr_wait && vr_lb)
+		    && !(vc_valid && vc_lo <= {vdp1vram_pfa[18:5], 4'h0} && vc_hi >= {vdp1vram_pfa[18:5], 4'hF})) begin
+			lb_line <= vdp1vram_pfa[18:5]; lb_valid <= 1; lb_act <= 1; lb_iss <= '0; lb_avl <= '0; lb_gen <= lb_gen + 3'd1;
+		end
+		if ((vr_wr_edge && lb_valid && vdp1vram_addr[18:5] == lb_line) || fl_vram) begin
+			lb_valid <= 0; lb_act <= 0; lb_gen <= lb_gen + 3'd1;
+		end
 		if ((vr_wr_edge && vc_valid && va_rng) || fl_vram) begin
 			vc_valid <= 0; vc_act <= 0; vc_gen <= vc_gen + 3'd1;
 		end
 		if (rst) begin
 			vc_valid <= 0; vc_act <= 0; vc_gen <= vc_gen + 3'd1;
 			vr_wait <= 0; vr_new <= 2'd0;
+			lb_valid <= 0; lb_act <= 0; lb_gen <= lb_gen + 3'd1; vr_lb <= 0;
 		end
 	end
 
-	assign vdp1vram_dout = vr_lsb ? vc_q[15:0] : vc_q[31:16];
+	assign vdp1vram_dout = vr_lb ? (vr_lsb ? lb_q[15:0] : lb_q[31:16]) : (vr_lsb ? vc_q[15:0] : vc_q[31:16]);
 	assign vdp1vram_busy = vr_wait | vr_ff;
 
 	// ============================================================ 16-bit clients
@@ -1093,7 +1138,7 @@ module saturn_mem_arbiter #(
 	logic [22:0] mx_a;
 	logic [15:0] mx_d;
 	logic [ 1:0] mx_be;
-	logic [10:0] mx_aux;
+	logic [11:0] mx_aux;
 	always_comb begin
 		mx_we = 1'b0; mx_a = '0; mx_d = '0; mx_be = '0; mx_aux = '0;
 		for (int i = 0; i < NC; i++) begin
@@ -1101,7 +1146,7 @@ module saturn_mem_arbiter #(
 			mx_a   |= {23{pk[i]}} & rq_a[i];
 			mx_d   |= {16{pk[i]}} & rq_d[i];
 			mx_be  |= { 2{pk[i]}} & rq_be[i];
-			mx_aux |= {11{pk[i]}} & rq_aux[i];
+			mx_aux |= {12{pk[i]}} & rq_aux[i];
 		end
 	end
 
@@ -1155,12 +1200,12 @@ module saturn_mem_arbiter #(
 	// ============================================================ read tags
 	// reads return in the order of acceptance = order of issue
 	// The tag is pushed one cycle after the grant (data is back much later).
-	reg  [13:0] tq [4];
+	reg  [14:0] tq [4];
 	reg  [ 1:0] tq_w = '0, tq_r = '0;
 	reg         rv_ph = 0;
 	reg  [15:0] rw0 = '0;
 	wire        tq_pop = g_rvalid & rv_ph & (tq_n != 0);
-	wire [13:0] tq_head = tq[tq_r];
+	wire [14:0] tq_head = tq[tq_r];
 
 	// Host and ring tags survive core reset, including a concurrent push/pop.
 	function automatic logic tag_core(input [2:0] t);
@@ -1172,7 +1217,7 @@ module saturn_mem_arbiter #(
 		for (int i = 1; i < 7; i++) if (pk[i]) pk_cli = 3'(i);
 	end
 	reg  [ 2:0] tp_cli = '0;
-	reg  [10:0] tp_aux = '0;
+	reg  [11:0] tp_aux = '0;
 	wire        tp_v   = any_d & ~gd_we;                 // a read was granted last cycle
 	wire [ 2:0] tp_tag = (rst && tag_core(tp_cli)) ? T_DROP : tp_cli;
 
@@ -1183,8 +1228,8 @@ module saturn_mem_arbiter #(
 		// Do not overwrite the tag pushed in this cycle with its old slot value.
 		if (rst) begin
 			for (int i = 0; i < 4; i++)
-				if (tag_core(tq[i][13:11]) && !(tp_v && tq_w == 2'(i)))
-					tq[i][13:11] <= T_DROP;
+				if (tag_core(tq[i][14:12]) && !(tp_v && tq_w == 2'(i)))
+					tq[i][14:12] <= T_DROP;
 		end
 		if (tp_v) begin
 			tq[tq_w] <= {tp_tag, tp_aux};
@@ -1195,9 +1240,9 @@ module saturn_mem_arbiter #(
 			else begin
 				rv_ph <= 0;
 				if (tq_n != 0) begin
-					ret_v   <= (tq_head[13:11] != T_DROP) && !(rst && tag_core(tq_head[13:11]));
-					ret_cli <= tq_head[13:11];
-					ret_aux <= tq_head[10:0];
+					ret_v   <= (tq_head[14:12] != T_DROP) && !(rst && tag_core(tq_head[14:12]));
+					ret_cli <= tq_head[14:12];
+					ret_aux <= tq_head[11:0];
 					ret_d   <= {rw0, g_rdata};
 					tq_r    <= tq_r + 2'd1;
 				end else dbg_tag_err <= 1;

@@ -34,6 +34,9 @@ module Saturn
 	output     [ 1: 0] VDP1_VRAM_WE,
 	output             VDP1_VRAM_RD,
 	output     [ 8: 0] VDP1_VRAM_BLEN,
+	output             VDP1_VRAM_BDIR,   // rev2 r2.15 (F3)
+	output     [18: 1] VDP1_VRAM_PFA,    // rev2 r2.15 (F4)
+	output             VDP1_VRAM_PFT,
 	input              VDP1_VRAM_RDY,
 	
 	output     [17: 1] VDP1_FB0_A,
@@ -51,6 +54,7 @@ module Saturn
 	input              VDP1_FB_RDY,
 	output             VDP1_FB_MODE3,
 	output             VDP1_FB_SEL,
+	output             VDP1_FB_SHOW,   // rev2 r2.14: VDP1.FB_SHOW_O, the screen reads the buffer that is being drawn
 	input              VDP1_FB_DRAW_RDY,
 	input              VDP1_FB_DRAW_RVALID,
 	
@@ -171,8 +175,11 @@ module Saturn
 	input              DBG_RUN,
 	input      [ 7: 0] DBG_EXT
 , output [255:0] GB_MSH, output [255:0] GB_SSH, output [127:0] GB_SCU, output [255:0] GB_SMPC, output [31:0] GB_VIDEO, output reg [31:0] GB_RESETS, output [63:0] GB_CDLOSS, output [34:0] GB_SCSP, output [90:0] GB_VDP2W
+, input [3:0] GB_VFIX, input GB_ASD   // rev2 r2.15: the VDP1 speed changes F1-F4 and the start wait, 1 = on
+, output [223:0] GB_V1X, input [1:0] GB_LATE_OPT   // rev2 r2.14: VDP1, six more words of counts of late requests; the rule's two additions off
 , output [15:0] GB_VDP1F, output [95:0] GB_SPC, output [31:0] GB_SPR
 , output GB_FILM, input GB_FILM_SHOW
+, input GB_LATE_EN, output [31:0] GB_V1L   // rev2 r2.13: VDP1, late manual change / erase requests
 );
 
 	bit BREAK;
@@ -872,6 +879,9 @@ module Saturn
 		.VRAM_WE(VDP1_VRAM_WE),
 		.VRAM_RD(VDP1_VRAM_RD),
 		.VRAM_BLEN(VDP1_VRAM_BLEN),
+		.VRAM_BDIR(VDP1_VRAM_BDIR),
+		.VRAM_PFA(VDP1_VRAM_PFA),
+		.VRAM_PFT(VDP1_VRAM_PFT),
 		.VRAM_Q(VDP1_VRAM_Q),
 		.VRAM_RDY(VDP1_VRAM_RDY),
 		
@@ -889,7 +899,9 @@ module Saturn
 		.FB_RDY(VDP1_FB_RDY),
 		.FB_MODE3(VDP1_FB_MODE3),
 		.FB_SEL_O(VDP1_FB_SEL),
+		.FB_SHOW_O(VDP1_FB_SHOW),
 		.GB_V1F(GB_VDP1F),
+		.GB_LATE_EN(GB_LATE_EN), .GB_V1L(GB_V1L), .GB_V1X(GB_V1X), .GB_LATE_OPT(GB_LATE_OPT), .GB_VFIX(GB_VFIX), .GB_ASD(GB_ASD),
 		.FB_DRAW_RDY(VDP1_FB_DRAW_RDY),
 		.FB_DRAW_RVALID(VDP1_FB_DRAW_RVALID),
 		

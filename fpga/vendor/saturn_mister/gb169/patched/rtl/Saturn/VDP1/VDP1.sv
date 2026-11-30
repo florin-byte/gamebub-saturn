@@ -30,6 +30,9 @@ module VDP1 import VDP1_PKG::*; (
 	output reg [ 1: 0] VRAM_WE,
 	output reg         VRAM_RD,
 	output reg [ 8: 0] VRAM_BLEN,
+	output reg         VRAM_BDIR,      // rev2 r2.15 (F3): with VRAM_BLEN: the row is read from its end
+	output     [18: 1] VRAM_PFA,       // rev2 r2.15 (F4): the next command's line ...
+	output             VRAM_PFT,       // ... named by a toggle of this
 	input              VRAM_RDY,
 	
 	output     [17: 1] FB0_A,
@@ -46,7 +49,14 @@ module VDP1 import VDP1_PKG::*; (
 	input              FB_RDY,
 	output             FB_MODE3,
 	output             FB_SEL_O,
+	output             FB_SHOW_O,      // rev2 r2.14: 1 = the screen reads the buffer that is being drawn (the display read only)
 	output     [15: 0] GB_V1F,         // GB-242 probe: frame buffer and drawing state
+	input              GB_LATE_EN,     // rev2 r2.13: carry out a manual change / erase request that is a few lines late
+	output     [31: 0] GB_V1L,         // rev2 r2.13: {late changes, late erases, late and left, early changes taken back, line of the last one}
+	output     [223:0] GB_V1X,         // rev2 r2.14: six more words of counts (see the frame change block); r2.15: a seventh
+	input      [ 3: 0] GB_VFIX,        // rev2 r2.15, 1 = on: [0] F1 no Gouraud divider wait without Gouraud shading, [1] F2 a read-back pixel takes its data in the clock it arrives, [2] F3 rows read from their end are fetched from their end, [3] F4 the next command's line is fetched while a command draws
+	input              GB_ASD,         // rev2 r2.15, 1 = on: an automatic start right after a late hand-off of the change waits for the game's PTMR write
+	input      [ 1: 0] GB_LATE_OPT,    // rev2 r2.14: [0] = 1 the early change ends with the field after the erase, [1] = 1 the habit is forgotten after a field without a request (both: the rule as r2.13 had it)
 	input              FB_DRAW_RDY,
 	input              FB_DRAW_RVALID,
 	
@@ -110,6 +120,40 @@ module VDP1 import VDP1_PKG::*; (
 	bit          VBLANK_ERASE;
 	bit          FRAME_ERASE_EN;
 	bit          VBLANK_ERASE_EN;
+	// rev2 r2.13 (see the frame change block)
+	bit          LATE_BAND;      // a late erase request missed the first rows: erase them in the coming vertical blank
+	bit          VB_BAND;        // this vertical blank erases those rows only
+	bit  [ 8: 0] LATE_Y;         // the last of them
+	bit  [ 7: 0] LATE_CHG_CNT, LATE_ER_CNT, LATE_NG_CNT;
+	bit  [ 3: 0] LATE_REV_CNT, LATE_LN_LAST;
+	assign GB_V1L = {LATE_CHG_CNT, LATE_ER_CNT, LATE_NG_CNT, LATE_REV_CNT, LATE_LN_LAST};
+	// rev2 r2.14: the history of the game's requests, and counts that wrap instead of stopping at 255
+	bit  [ 2: 0] NEAR_CNT;               // up for a request in time written in the last line before the change point, down for one written earlier
+	bit          NEAR_R13;               // r2.13's habit bit: the last request carried out was written in the last line; forgotten after a field without a request
+	wire         REQ_NEAR = GB_LATE_OPT[1] ? NEAR_R13 : NEAR_CNT[2];   // NEAR_CNT of four or more: the game writes its requests that close to the change point
+	bit          DISP_BARE;              // the buffer on the screen has been erased and no change has followed yet
+	bit          SPEC;                   // the screen shows the drawn buffer ahead of the change request (FB_SHOW_O)
+	bit  [15: 0] V1X_CHG, V1X_ER;        // late changes / late erases carried out
+	bit  [15: 0] V1X_NG, V1X_REPL;       // late and left to wait / a waiting request replaced by one of the other kind (it is lost)
+	bit  [15: 0] V1X_BARE, V1X_CUT;      // late changes that left rows of an erased buffer on the screen / changes while a drawing ran
+	bit  [15: 0] V1X_IDLE, V1X_SAVED;    // shown fields without a request in manual mode / late requests carried out that r2.13 would have left
+	bit  [ 7: 0] V1X_REV, V1X_EFLD;      // early changes taken back / fields begun with an erased buffer on the screen and no early change
+	bit  [ 7: 0] V1X_AGED;               // requests in time that were written before the last line
+	bit  [ 7: 0] V1X_AGAINST;            // requests that speak against that habit: written in the vertical blank before its last line, or at the end of a shown field
+	bit  [ 7: 0] V1X_ERFAR;              // late erases that came after line 90: the vertical blank cannot erase all the rows above them
+	bit  [ 7: 0] V1X_LNMAX, V1X_BAREMAX; // the latest line of a late request carried out / of one that left rows of an erased buffer
+	// rev2 r2.15: drawing starts that found a drawing still running, hand starts (PTMR = 01 written; see the block before
+	// REG_DO), and the start wait's habit (AS_HAB, the frame change block)
+	bit  [15: 0] V1Y_CUTS;
+	bit  [13: 0] V1Y_SMAN;
+	bit  [ 1: 0] AS_HAB;                // hand restarts seen of a drawing that started by itself just before PTM 00 was written
+	assign GB_V1X = {V1Y_CUTS, V1Y_SMAN, AS_HAB,                // word 6 (r2.15)
+	                 V1X_ERFAR, V1X_AGAINST, V1X_BAREMAX, V1X_LNMAX,  // word 5
+	                 V1X_REV, V1X_EFLD, V1X_AGED, 5'd0, NEAR_CNT,   // word 4
+	                 V1X_IDLE, V1X_SAVED,                      // word 3
+	                 V1X_BARE, V1X_CUT,                        // word 2
+	                 V1X_NG, V1X_REPL,                         // word 1
+	                 V1X_CHG, V1X_ER};                         // word 0
 	bit          OUT_EN;
 	bit          DRAW_TERMINATE;
 	bit          DRAW_END;
@@ -146,6 +190,7 @@ module VDP1 import VDP1_PKG::*; (
 	assign FB_DISP_Q = FB_SEL ? FB1_Q : FB0_Q;
 	
 	assign FB_SEL_O = FB_SEL;
+	assign FB_SHOW_O = SPEC;
 	assign GB_V1F = {FB_SEL, EDSR.CEF, EDSR.BEF, CMD_ST != CMDS_IDLE, TVMR.VBE, TVMR.TVM,
 	                 FBCR.EOS, FBCR.DIE, FBCR.DIL, FBCR.FCM, FBCR.FCT, PTMR.PTM, 1'b0};
 	assign FB_MODE3 = (TVMR.TVM[1:0] == 2'b11);
@@ -185,6 +230,10 @@ module VDP1 import VDP1_PKG::*; (
 	} CMDState_t;
 	CMDState_t CMD_ST;
 	bit  [18: 1] CMD_ADDR;
+	bit  [18: 1] PF_ADDR;          // rev2 r2.15 (F4)
+	bit          PF_TGL;
+	assign VRAM_PFA = PF_ADDR;
+	assign VRAM_PFT = PF_TGL;
 	bit          CMD_READ;
 	bit          CMD_READ_DONE;
 	bit  [18: 1] SPR_ADDR;
@@ -619,6 +668,14 @@ module VDP1 import VDP1_PKG::*; (
 					CMD_READ <= 0;
 					
 					if (CMD_READ_DONE) begin
+						if (!CMD.CMDCTRL.END && GB_VFIX[3]) begin   // rev2 r2.15 (F4): the next command's line, for the arbiter to fetch meanwhile
+							case (CMD.CMDCTRL.JP[1:0])
+								2'b00: PF_ADDR <= CMD_ADDR + 18'h10;
+								2'b11: PF_ADDR <= CMD_SUB_RUN ? CMD_RET_ADDR : CMD_ADDR + 18'h10;
+								default: PF_ADDR <= {CMD.CMDLINK[15:2],2'b00,2'b00};
+							endcase
+							PF_TGL <= ~PF_TGL;
+						end
 `ifdef DEBUG
 						CMD_CURR <= CMD_CURR + 1'd1;
 						DBG_SKIP <= (CMD_CURR == CMD_SKIP);
@@ -920,6 +977,7 @@ module VDP1 import VDP1_PKG::*; (
 					GRD_CALC_S <= COL_HEIGHT + 12'd1;
 					GRD_CALC_STATE <= '0;
 					CMD_ST <= CMDS_GRD_CALC_LEFT;
+					if (GB_VFIX[0] && !CMD.CMDPMOD.CCB[2]) CMD_ST <= CMDS_ROW_DRAW;   // rev2 r2.15 (F1): no Gouraud shading, no divider wait
 				end
 				
 				CMDS_GRD_CALC_LEFT: begin
@@ -1253,6 +1311,13 @@ module VDP1 import VDP1_PKG::*; (
 					GRD_CALC_2 <= RGBFtoI(RIGHT_GHCOLOR);
 					GRD_CALC_S <= ROW_WIDTH;
 					CMD_ST <= CMDS_GRD_CALC_LINE;
+					if (GB_VFIX[0] && !CMD.CMDPMOD.CCB[2]) begin   // rev2 r2.15 (F1): no Gouraud shading, no divider wait
+						case (CMD.CMDCTRL.COMM)
+							4'h0: CMD_ST <= CMDS_NSPR_DRAW;
+							4'h1: CMD_ST <= CMDS_SSPR_DRAW;
+							default: CMD_ST <= CMDS_LINE_DRAW;
+						endcase
+					end
 				end
 				
 				CMDS_GRD_CALC_LINE: begin
@@ -1583,6 +1648,11 @@ module VDP1 import VDP1_PKG::*; (
 			
 				FBDS_READWAIT: begin
 					if (FB_DRAW_RVALID) FBD_ST <= FBDS_READBACK;
+					if (FB_DRAW_RVALID && GB_VFIX[1]) begin   // rev2 r2.15 (F2): FBDS_READBACK's work in this clock
+						DRAW_BACK_C <= FB_DRAW_Q;
+						FB_DRAW_PEND <= 1;
+						FBD_ST <= FBDS_WRITE;
+					end
 				end
 			
 				FBDS_READBACK: begin
@@ -1790,7 +1860,8 @@ module VDP1 import VDP1_PKG::*; (
 				OUT_Y <= '1;
 			end
 			if (CE_F) begin
-				ERASE_HIT <= (OUT_X >= {EWLR.X1,3'b000}) && ({1'b0,OUT_X} < {EWRR.X3,3'b000}) && (OUT_Y >= EWLR.Y1) && (OUT_Y <= EWRR.Y3);
+				ERASE_HIT <= (OUT_X >= {EWLR.X1,3'b000}) && ({1'b0,OUT_X} < {EWRR.X3,3'b000}) && (OUT_Y >= EWLR.Y1) && (OUT_Y <= EWRR.Y3)
+				             && (!VB_BAND || OUT_Y <= LATE_Y);   // rev2 r2.13: a vertical blank that erases the first rows only
 			end
 		end
 	end
@@ -1896,6 +1967,7 @@ module VDP1 import VDP1_PKG::*; (
 			VRAM_D <= '0;
 			VRAM_WE <= '0;
 			VRAM_RD <= 0;
+			VRAM_BDIR <= 0;
 			FB_ST <= FS_IDLE;
 			FB_A <= '0;
 			FB_D <= '0;
@@ -2077,6 +2149,7 @@ module VDP1 import VDP1_PKG::*; (
 					end else if (SPR_READ && !PAT_FIFO_FULL && PAT_CNT < ORIG_WIDTH && !FRAME_START && !BURST && !VRAM_SEL) begin
 						if (PAT_PREREAD) begin
 							VRAM_A <= SPR_ADDR;
+							VRAM_BDIR <= GB_VFIX[2] && TEXT_DIRX;   // rev2 r2.15 (F3)
 							case (CMD.CMDPMOD.CM)
 								3'b000,
 								3'b001: VRAM_BLEN <= {2'b00,ORIG_WIDTH[8:2]};
@@ -2570,6 +2643,7 @@ module VDP1 import VDP1_PKG::*; (
 
 	//Registers
 	wire REG_REQ = (A[20:19] == 2'b10) & ~AD_N & ~CS_N & ~REQ_N;
+	wire FBCR_REQ = REG_REQ && !WE_N && !DTEN_N && (A[5:1] == 5'h02>>1) && DI[1];   // rev2 r2.13: a manual change / erase request is being written
 	
 	assign MODR = {4'h1,3'b000,PTMR.PTM[1],FBCR.EOS,FBCR.DIE,FBCR.DIL,FBCR.FCM,TVMR.VBE,TVMR.TVM};
 	
@@ -2580,6 +2654,65 @@ module VDP1 import VDP1_PKG::*; (
 		bit        MANUAL_ERASECHANGE_PEND;
 		bit        START_DRAW_PEND;
 		bit        VBERASE_PEND;
+		// rev2 r2.13. A game such as Virtua Cop 2 asks for each manual change / erase from its V-blank OUT handler,
+		// on the last line before the change point. This port's CPU side is slower than the console, the request
+		// often comes some lines after the change point, and it then waits a field: the next request replaces it
+		// (a lost erase: the old picture stays where the new one has no polygons; a lost change: the erased buffer
+		// is shown) or the whole sequence runs a field late until it slips back.
+		// (In Virtua Cop 2 the V-blank IN work runs past the end of the blank while a stage loads or a scene is heavy,
+		// and the V-blank OUT handler then starts 1 to 50 lines late.)
+		// While the game's requests come that close to the change point (REQ_NEAR), a request that comes while the
+		// field is shown, at a change point that had nothing to do, is carried out at once:
+		//  - an erase from the current line on; the rows above it are erased in the following vertical blank;
+		//  - a change as it is. After a field with an erase the next request can only be the change, so the
+		//    buffers are changed at the change point already (SPEC) and the late request only confirms it: no
+		//    line of the erased buffer is shown. If no request comes while the field is shown the buffers go back
+		//    at the start of the vertical blank.
+		// A game whose requests are written earlier in the vertical blank, or always after the change point,
+		// keeps the timing it has.
+		// rev2 r2.14. r2.13 forgot the game's habit after one shown field without a request. Virtua Cop 2 leaves a
+		// field out when a scene is heavy, and the next request, if late, was left to wait again. The habit is now a
+		// count (NEAR_CNT): up for each request in time that was written in the last line, down for one written
+		// earlier, unchanged by a field without a request and by a late request that is carried out. Four requests in
+		// the last line in a row are needed before a late one is carried out (r2.13: one). "Written earlier" means in
+		// the vertical blank before its last line: a request that came while a field was shown and had to wait (the
+		// field's change point already had one: the game is more than a field late) says nothing against the habit.
+		// A request written at the end of a shown field (from line 192 on) is another habit: a game that writes its
+		// requests from its V-blank IN side, for the change point that follows (Virtua Fighter Remix). Such a request
+		// is never carried out at once, whatever the count says, and it takes one from the count. (The count comes out
+		// of the BIOS's start screen at its top value.)
+		// The early change (SPEC) is now a matter of the display read alone (FB_SHOW_O: the frame buffer memory reads
+		// the screen's dots from the buffer that is being drawn); FB_SEL, the drawing, the erase and the CPU's access
+		// to the frame buffer keep the buffers the game has asked for. It no longer ends with the field after the
+		// erase and no longer waits for the drawing's end: when the game leaves a field out between its erase and its
+		// change, or the drawing is still running at the change point, the erased buffer would be on the screen for
+		// that field and for the rows above a late change. While the erased buffer is the one to show and the game has
+		// that habit, the screen shows the drawn buffer for up to three fields; the change request, in time or late,
+		// then changes the buffers and the screen keeps its picture. After three fields without a request, or with an
+		// erase request, the screen is back on the erased buffer.
+		bit        LATE_OK;        // this field's change point had no request (manual mode)
+		bit  [7:0] LATE_LN;        // lines of the shown field begun since its change point (255 = that or more)
+		bit        LATE_GO;        // a late request was written in the last clock
+		bit        LATE_TAKE;      // the request being written is that late one (the write lasts several clocks)
+		bit        FBCR_REQ_OLD;
+		bit  [1:0] REQ_AGE;        // lines begun since the waiting request was written (3 = three or more)
+		bit        REQ_BLANK;      // the waiting request was written in the vertical blank
+		bit  [1:0] BARE_FLD;       // shown fields without a request since the erase (3 = three or more)
+		// rev2 r2.15, the start wait. In its three-field scenes Virtua Cop 2 starts each drawing by hand: V-blank IN
+		// PTMR = 0002, V-blank OUT FBCR = 0003 (change) then PTMR = 0000, the next field PTMR = 0001 at line ~47. On the
+		// console the PTMR = 0000 write comes before the change point; here the handler runs late and it comes 7-674 clocks
+		// after it, so the change starts a drawing of a list being rewritten and the hand start draws over it without an
+		// erase. Once the game has shown this sequence (AS_HAB), an automatic start at a manual change whose request was
+		// written in the last two lines waits up to 2048 clocks for a PTMR write: 00 cancels it, 01 starts by hand as the
+		// write does, 10 starts at once; no write: it starts then.
+		bit        AS_PEND;          // an automatic start (PTM 10) at a change waits for the game's PTMR write ...
+		bit [10:0] AS_CNT;           // ... this many clocks so far (it starts after 2048)
+		bit        AS_REC;           // an automatic start that did not wait, less than 2048 clocks ago ...
+		bit [10:0] AS_RCNT;
+		bit        AS_SUSP;          // ... after which PTM 00 was written: a hand start while that drawing runs counts toward AS_HAB
+		bit  [1:0] FBCR_LN;          // line starts since the last manual request was written (3 = three or more)
+		bit        PT_WR_OLD;
+		bit        AS_FIRE;          // start the drawing (read after the block's FRAME_START <= 0)
 		
 		if (!RST_N) begin
 			TVMR <= '0;
@@ -2596,6 +2729,14 @@ module VDP1 import VDP1_PKG::*; (
 			VBLANK_ERASE <= 0;
 			DRAW_TERMINATE <= 0;
 			VBERASE_PEND <= 0;
+			LATE_OK <= 0; LATE_LN <= '0; LATE_GO <= 0; LATE_TAKE <= 0; FBCR_REQ_OLD <= 0; LATE_BAND <= 0; VB_BAND <= 0; LATE_Y <= '0;
+			REQ_AGE <= '1; NEAR_R13 <= 0; SPEC <= 0; DISP_BARE <= 0; BARE_FLD <= '0;
+			NEAR_CNT <= '0; V1X_CHG <= '0; V1X_ER <= '0; V1X_NG <= '0; V1X_REPL <= '0; V1X_BARE <= '0; V1X_CUT <= '0; V1X_IDLE <= '0;
+			V1X_SAVED <= '0; V1X_REV <= '0; V1X_EFLD <= '0; V1X_AGED <= '0; V1X_AGAINST <= '0; V1X_LNMAX <= '0; V1X_BAREMAX <= '0;
+			V1X_ERFAR <= '0;
+			REQ_BLANK <= 0;
+			AS_HAB <= '0; AS_PEND <= 0; AS_CNT <= '0; AS_REC <= 0; AS_RCNT <= '0; AS_SUSP <= 0; FBCR_LN <= 2'd3; PT_WR_OLD <= 0; AS_FIRE <= 0;
+			LATE_CHG_CNT <= '0; LATE_ER_CNT <= '0; LATE_NG_CNT <= '0; LATE_REV_CNT <= '0; LATE_LN_LAST <= '0;
 		end else if (!RES_N) begin
 			TVMR <= '0;
 			FBCR <= '0;
@@ -2604,6 +2745,19 @@ module VDP1 import VDP1_PKG::*; (
 		end else begin
 			START_DRAW_PEND <= 0;
 			DRAW_TERMINATE <= 0;
+			LATE_GO <= 0;
+			// rev2 r2.15: the automatic start that waits
+			AS_FIRE <= 0;
+			PT_WR_OLD <= REG_REQ && !WE_N && !DTEN_N && (A[5:1] == 5'h04>>1);
+			if (AS_PEND) begin
+				AS_CNT <= AS_CNT + 11'd1;
+				if (&AS_CNT) begin AS_PEND <= 0; AS_FIRE <= 1; end
+			end
+			if (AS_REC) begin AS_RCNT <= AS_RCNT + 11'd1; if (&AS_RCNT) AS_REC <= 0; end
+			if (DRAW_END) AS_SUSP <= 0;
+			if (FBCR_REQ && !FBCR_REQ_OLD) FBCR_LN <= '0;
+			FBCR_REQ_OLD <= FBCR_REQ;
+			if (!FBCR_REQ) LATE_TAKE <= 0;
 			if (REG_REQ && !WE_N && !DTEN_N) begin
 				case ({A[5:1],1'b0})
 					5'h00: TVMR <= DI & TVMR_MASK;
@@ -2614,7 +2768,27 @@ module VDP1 import VDP1_PKG::*; (
 					5'h0A: EWRR <= DI & EWRR_MASK;
 					default:;
 				endcase
-				if (A[5:1] == 5'h02>>1 && DI[1]) MANUAL_ERASECHANGE_PEND <= 1;
+				if (A[5:1] == 5'h02>>1 && DI[1]) begin
+					if (!FBCR_REQ_OLD && GB_LATE_EN && LATE_OK && REQ_NEAR && VTIM_N && (LATE_LN < 8'd192 || GB_LATE_OPT[1])) begin
+						LATE_GO <= 1;
+						LATE_OK <= 0;
+						LATE_TAKE <= 1;
+					end else if (!LATE_TAKE) begin
+						MANUAL_ERASECHANGE_PEND <= 1;
+						if (!FBCR_REQ_OLD) begin   // once per write
+							REQ_AGE <= '0;
+							REQ_BLANK <= ~VTIM_N;
+							if (VTIM_N && LATE_LN >= 8'd192 && !GB_LATE_OPT[1]) begin   // rev2 r2.14: written at the end of a shown field
+								if (|NEAR_CNT) NEAR_CNT <= NEAR_CNT - 3'd1;
+								if (!(&V1X_AGAINST)) V1X_AGAINST <= V1X_AGAINST + 8'd1;
+							end else if (LATE_OK && VTIM_N) begin
+								if (!(&LATE_NG_CNT)) LATE_NG_CNT <= LATE_NG_CNT + 8'd1;
+								V1X_NG <= V1X_NG + 16'd1;
+							end
+							if (MANUAL_ERASECHANGE_PEND && FBCR.FCM && FBCR.FCT != DI[0]) V1X_REPL <= V1X_REPL + 16'd1;   // FBCR still holds the waiting one
+						end
+					end
+				end
 				if (A[5:1] == 5'h04>>1 && DI[1:0] == 2'b01) begin 
 					START_DRAW_PEND <= 1; 
 `ifdef DEBUG
@@ -2622,6 +2796,17 @@ module VDP1 import VDP1_PKG::*; (
 `endif
 				end
 				if (A[5:1] == 5'h0C>>1 && DI[1]) DRAW_TERMINATE <= 1;
+				if (A[5:1] == 5'h04>>1 && !PT_WR_OLD) begin   // rev2 r2.15: the first clock of a PTMR write
+					if (AS_PEND) begin
+						AS_PEND <= 0;
+						if (DI[1:0] == 2'b10) AS_FIRE <= 1;
+					end
+					if (AS_REC && DI[1:0] == 2'b00) AS_SUSP <= 1;
+					if (AS_SUSP && DI[1:0] == 2'b01 && CMD_ST != CMDS_IDLE) begin
+						if (AS_HAB != 2'd3) AS_HAB <= AS_HAB + 2'd1;
+						AS_SUSP <= 0;
+					end
+				end
 			end
 			
 			if (DRAW_END) begin
@@ -2638,13 +2823,41 @@ module VDP1 import VDP1_PKG::*; (
 				DIE <= FBCR.DIE;
 				DIL <= FBCR.DIL;
 			end
+			if (AS_FIRE) FRAME_START <= 1;   // rev2 r2.15: the automatic start that waited (one clock after AS_FIRE was set)
 			if (FRAME_CHANGE) begin
 				FRAME_ERASE <= 0;
+				LATE_OK <= FBCR.FCM & ~MANUAL_ERASECHANGE_PEND;
+				LATE_LN <= '0;
+				if (MANUAL_ERASECHANGE_PEND) begin
+					NEAR_R13 <= FBCR.FCM & (REQ_AGE <= 2'd1);
+					if (FBCR.FCM) begin   // rev2 r2.14: a request in time adds to the habit count or takes from it
+						if (REQ_AGE <= 2'd1) begin
+							if (!(&NEAR_CNT)) NEAR_CNT <= NEAR_CNT + 3'd1;
+						end else begin
+							if (REQ_BLANK) begin
+								if (|NEAR_CNT) NEAR_CNT <= NEAR_CNT - 3'd1;
+								if (!(&V1X_AGAINST)) V1X_AGAINST <= V1X_AGAINST + 8'd1;
+							end
+							if (!(&V1X_AGED)) V1X_AGED <= V1X_AGED + 8'd1;
+						end
+						DISP_BARE <= ~FBCR.FCT;
+						BARE_FLD <= '0;
+					end
+				end else if (FBCR.FCM && DISP_BARE && !SPEC) begin
+					if (REQ_NEAR && GB_LATE_EN && (GB_LATE_OPT[0] ? (EDSR.CEF && BARE_FLD == 2'd0) : BARE_FLD != 2'd3)) begin
+						// an erased buffer is the one to show and the change is not here yet: the screen shows the drawn buffer
+						SPEC <= 1;
+					end else begin
+						if (!(&V1X_EFLD)) V1X_EFLD <= V1X_EFLD + 8'd1;   // the erased buffer is on the screen for now
+					end
+				end
+				if (!FBCR.FCM) begin NEAR_R13 <= 0; DISP_BARE <= 0; end
 `ifdef DEBUG
 				FRAMES_DBG <= FRAMES_DBG + 8'd1;
 `endif
 				if (!FBCR.FCM) begin
 					FB_SEL <= ~FB_SEL;
+					SPEC <= 0;
 					FRAME_ERASE <= ~TVMR.TVM[1];
 					VBERASE_PEND <= TVMR.TVM[1];
 					EDSR.CEF <= 0;
@@ -2660,24 +2873,73 @@ module VDP1 import VDP1_PKG::*; (
 					FRAMES_DBG <= 8'd0;
 `endif
 				end else if (MANUAL_ERASECHANGE_PEND && FBCR.FCT) begin
+					if (!EDSR.CEF) V1X_CUT <= V1X_CUT + 16'd1;   // rev2 r2.14, count only
 					FB_SEL <= ~FB_SEL;
+					SPEC <= 0;                                   // rev2 r2.14: the screen already showed this buffer
 					EDSR.CEF <= 0;
 					EDSR.BEF <= EDSR.CEF;
 					LOPR <= COPR;
 					DIE <= FBCR.DIE;
 					DIL <= FBCR.DIL;
 					if (PTMR.PTM[1]) begin
-						FRAME_START <= 1;
+						if (GB_ASD && AS_HAB != 2'd0 && FBCR_LN != 2'd3) begin   // rev2 r2.15: wait for the game's PTMR write
+							AS_PEND <= 1; AS_CNT <= '0;
+						end else begin
+							FRAME_START <= 1;
+							AS_REC <= 1; AS_RCNT <= '0;
+						end
 					end
 					MANUAL_ERASECHANGE_PEND <= 0;
 `ifdef DEBUG
 					FRAMES_DBG <= 8'd0;
 `endif
 				end else if (MANUAL_ERASECHANGE_PEND && !FBCR.FCT) begin
+					SPEC <= 0;                       // rev2 r2.14: an erase after all: the screen is back on the erased buffer
 					FRAME_ERASE <= ~TVMR.TVM[1];
 					VBERASE_PEND <= TVMR.TVM[1];
 					MANUAL_ERASECHANGE_PEND <= 0;
 				end;
+			end
+			// rev2 r2.13: the late request, one clock after its write (FBCR holds it now)
+			if (LATE_GO) begin
+				LATE_LN_LAST <= (LATE_LN > 8'd15) ? 4'd15 : LATE_LN[3:0];
+				if (LATE_LN > V1X_LNMAX) V1X_LNMAX <= LATE_LN;
+				if (!NEAR_R13) V1X_SAVED <= V1X_SAVED + 16'd1;
+				SPEC <= 0;
+				if (FBCR.FCT) begin
+					FB_SEL <= ~FB_SEL;   // with SPEC the screen already showed this buffer
+					if (!SPEC && DISP_BARE && LATE_LN != 8'd0) begin   // rows of the erased buffer were shown above this line
+						V1X_BARE <= V1X_BARE + 16'd1;
+						if (LATE_LN > V1X_BAREMAX) V1X_BAREMAX <= LATE_LN;
+					end
+					if (!EDSR.CEF) V1X_CUT <= V1X_CUT + 16'd1;
+					DISP_BARE <= 0;
+					EDSR.CEF <= 0;
+					EDSR.BEF <= EDSR.CEF;
+					LOPR <= COPR;
+					DIE <= FBCR.DIE;
+					DIL <= FBCR.DIL;
+					if (PTMR.PTM[1]) begin
+						if (GB_ASD && AS_HAB != 2'd0 && FBCR_LN != 2'd3) begin   // rev2 r2.15: wait for the game's PTMR write
+							AS_PEND <= 1; AS_CNT <= '0;
+						end else begin
+							FRAME_START <= 1;
+							AS_REC <= 1; AS_RCNT <= '0;
+						end
+					end
+					if (!(&LATE_CHG_CNT)) LATE_CHG_CNT <= LATE_CHG_CNT + 8'd1;
+					V1X_CHG <= V1X_CHG + 16'd1;
+				end else begin
+					FRAME_ERASE <= ~TVMR.TVM[1];
+					VBERASE_PEND <= TVMR.TVM[1];
+					LATE_BAND <= ~TVMR.TVM[1] && (LATE_LN != 8'd0);   // LATE_LN = 0: no line of this field has begun
+					LATE_Y <= OUT_Y;
+					if (!(&LATE_ER_CNT)) LATE_ER_CNT <= LATE_ER_CNT + 8'd1;
+					V1X_ER <= V1X_ER + 16'd1;
+					if (LATE_LN > 8'd90 && !TVMR.TVM[1] && !(&V1X_ERFAR)) V1X_ERFAR <= V1X_ERFAR + 8'd1;
+					DISP_BARE <= 1;
+					BARE_FLD <= '0;
+				end
 			end
 			
 			FRAME_CHANGE <= 0;
@@ -2692,6 +2954,9 @@ module VDP1 import VDP1_PKG::*; (
 					FRAME_CHANGE <= 1;
 				end
 				
+				if (HTIM_PIPE[8:7] == 2'b01 && !(&REQ_AGE) && !FBCR_REQ) REQ_AGE <= REQ_AGE + 2'd1;   // rev2 r2.13: a line begins
+				if (VTIM_N && HTIM_PIPE[8:7] == 2'b01 && !(&LATE_LN)) LATE_LN <= LATE_LN + 8'd1;
+				if (HTIM_PIPE[8:7] == 2'b01 && FBCR_LN != 2'd3 && !(FBCR_REQ && !FBCR_REQ_OLD)) FBCR_LN <= FBCR_LN + 2'd1;   // rev2 r2.15
 				if (!VTIM_N && VTIM_N_OLD) begin
 					if (TVMR.VBE) begin
 						VBLANK_ERASE <= 1;
@@ -2700,15 +2965,50 @@ module VDP1 import VDP1_PKG::*; (
 						VBLANK_ERASE <= 1;
 					end
 					VBERASE_PEND <= 0;
+					if (LATE_BAND) begin   // rev2 r2.13: the rows above a late erase request's first line
+						VBLANK_ERASE <= 1;
+						VB_BAND <= ~TVMR.VBE & ~VBERASE_PEND;
+					end
+					LATE_BAND <= 0;
+					LATE_LN <= '0;       // rev2 r2.14: no shown line until the next change point
+					if (LATE_OK) begin   // rev2 r2.13: no request while this field was shown
+						LATE_OK <= 0;
+						NEAR_R13 <= 0;   // rev2 r2.14: the habit count NEAR_CNT stays as it is
+						if (!MANUAL_ERASECHANGE_PEND) V1X_IDLE <= V1X_IDLE + 16'd1;
+						if (DISP_BARE && BARE_FLD != 2'd3) BARE_FLD <= BARE_FLD + 2'd1;
+						if (SPEC && (BARE_FLD == 2'd2 || GB_LATE_OPT[0])) begin   // the third field without a request: back to the erased buffer
+							SPEC <= 0;
+							if (!(&LATE_REV_CNT)) LATE_REV_CNT <= LATE_REV_CNT + 4'd1;
+							if (!(&V1X_REV)) V1X_REV <= V1X_REV + 8'd1;
+						end
+					end
 				end
 				if (VTIM_N && !VTIM_N_OLD) begin
 					VBLANK_ERASE <= 0;
+					VB_BAND <= 0;
 					FRAME_ODD <= ~FRAME_ODD;
 				end
 			end
 		end
 	end
 	
+	// rev2 r2.15: drawing starts that found a drawing still running (a start cuts it), and hand starts (PTMR = 01)
+	bit          V1Y_RUN, V1Y_FS_OLD, V1Y_END_OLD, V1Y_PT_OLD;
+	wire         V1Y_PTMR1 = REG_REQ && !WE_N && !DTEN_N && (A[5:1] == 5'h04>>1) && (DI[1:0] == 2'b01);
+	always @(posedge CLK or negedge RST_N) begin
+		if (!RST_N) begin
+			V1Y_CUTS <= '0; V1Y_SMAN <= '0; V1Y_RUN <= 0; V1Y_FS_OLD <= 0; V1Y_END_OLD <= 0; V1Y_PT_OLD <= 0;
+		end else begin
+			V1Y_END_OLD <= DRAW_END; V1Y_FS_OLD <= FRAME_START; V1Y_PT_OLD <= V1Y_PTMR1;
+			if (DRAW_END && !V1Y_END_OLD) V1Y_RUN <= 0;
+			if (V1Y_PTMR1 && !V1Y_PT_OLD) V1Y_SMAN <= V1Y_SMAN + 14'd1;   // once per write: a register write lasts several clocks
+			if (FRAME_START) begin
+				if (!V1Y_FS_OLD && V1Y_RUN) V1Y_CUTS <= V1Y_CUTS + 16'd1;
+				V1Y_RUN <= 1;
+			end
+		end
+	end
+
 	bit  [15: 0] REG_DO;
 	always_comb begin
 		case ({A[5:1],1'b0})

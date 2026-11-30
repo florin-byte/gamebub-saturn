@@ -36,6 +36,7 @@ module saturn_sram_fb #(
 	input              DCE_R,          // from VDP2 (clk_sys)
 	input              VTIM_N,         // from VDP2: 1 = display lines (display read enabled)
 	input              FB_SEL,         // VDP1.FB_SEL_O: 1 = FB0 drawn / FB1 displayed
+	input              FB_SHOW,        // rev2 r2.14 (VDP1.FB_SHOW_O): 1 = the display read takes the drawn buffer; erase and draw as FB_SEL says
 
 	input      [17: 1] FB0_A,
 	input      [15: 0] FB0_D,
@@ -189,6 +190,7 @@ module saturn_sram_fb #(
 		op_v = 0; op_we = 0; op_addr = dsp_addr; op_data = dq_h_d; op_be = 2'b11; op_src = S_DISP;
 		if (disp_en && cnt == 4'd0) begin
 			op_v = 1;                                           // display read, fixed slot
+			op_addr = {FB_SEL ^ FB_SHOW, dsp_a};                // rev2 r2.14: from the drawn buffer while FB_SHOW
 		end else if (!dq_empty && dq_h_rd && !last_we && ok_rd) begin
 			op_v = 1; op_addr = dq_h_a; op_src = S_DRAW;        // draw read while the bus is in read direction
 		end else if (!eq_empty) begin

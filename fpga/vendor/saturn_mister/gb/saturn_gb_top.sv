@@ -120,6 +120,9 @@ module saturn_gb_top #(
 	wire [ 1:0] VDP1_VRAM_WE;
 	wire        VDP1_VRAM_RD, VDP1_VRAM_RDY;
 	wire [ 8:0] VDP1_VRAM_BLEN;
+	wire        VDP1_VRAM_BDIR;   // rev2 r2.15 (F3)
+	wire [18:1] VDP1_VRAM_PFA;    // rev2 r2.15 (F4)
+	wire        VDP1_VRAM_PFT;
 
 	wire [17:1] VDP1_FB0_A, VDP1_FB1_A;
 	wire [15:0] VDP1_FB0_D, VDP1_FB1_D, VDP1_FB0_Q, VDP1_FB1_Q;
@@ -127,6 +130,7 @@ module saturn_gb_top #(
 	wire        VDP1_FB0_RD, VDP1_FB1_RD;
 	wire        VDP1_FB_RDY, VDP1_FB_MODE3;
 	wire        VDP1_FB_SEL, VDP1_FB_DRAW_RDY, VDP1_FB_DRAW_RVALID;
+	wire        VDP1_FB_SHOW;        // rev2 r2.14: the screen's dots come from the buffer that is being drawn
 
 	wire [18:1] VDP2_RA0_A, VDP2_RB0_A;
 	wire [16:1] VDP2_RA1_A, VDP2_RB1_A;
@@ -167,12 +171,16 @@ module saturn_gb_top #(
 	                 R_DBG = 10'h008, R_RSEC = 10'h009, R_CDST = 10'h00A, R_CDSEC = 10'h00B,
 	                 R_GID0 = 10'h00C, R_GID1 = 10'h00D, R_GID2 = 10'h00E, R_GID3 = 10'h00F,
 	                 R_AREA = 10'h010, R_PSH = 10'h011,
-	                 R_FILM = 10'h012;  // rev2 r2.12, read only: {film flag, frames left out for a film}
+	                 R_FILM = 10'h012,  // rev2 r2.12, read only: {film flag, frames left out for a film}
+	                 R_FIX  = 10'h013,  // rev2 r2.13: [0] = 1: VDP1 late change / erase requests are left to wait (as r2.12); r2.15: [8]-[11] = 1: F1-F4 off, [14] = 1: the start wait off
+	                 R_V1L  = 10'h014;  // rev2 r2.13, read only: the VDP1's counts of late requests (VDP1.sv GB_V1L)
 
 	reg  [19:0] ctrl;
 	reg  [31:0] rtc_lo, rtc_hi;
 	reg         rtc_x;
 	reg  [12:0] pad_ovr;
+	reg  [15:0] fix_off;                 // rev2 r2.13: R_FIX (r2.15: 16 bits)
+	wire [31:0] gb_v1l;
 	reg  [15:0] dbg_en;                  // [12:11] capture buffer mode (only with SNDCAP): 0 sound, 1 VDP2 write journal, 2 frame journal
 	                                     // [12] without SNDCAP: GB-255 second generic SDRAM read per epoch off
 	                                     // [15:13] RAM-H cache: [13] prefetch off, [15:14] 0 = 32 KB, 1 = 4 KB, 2 = two lines, 3 = 16 KB
@@ -391,6 +399,8 @@ module saturn_gb_top #(
 	wire        gb_film;     // rev2 r2.12: VDP2: a VRAM bank of a film is the CPU's
 	wire        film_show;   // the capture sends this frame to the screen
 	wire [15:0] film_skips;  // frames the capture left out for a film
+	wire [223:0] gb_v1x;     // rev2 r2.14, read only at 0x78..0x8C: the VDP1's further counts of late requests (VDP1.sv GB_V1X); r2.15: 0x90
+	localparam [9:0] R_V1X0 = 10'h01E, R_V1X1 = 10'h01F, R_V1X2 = 10'h020, R_V1X3 = 10'h021, R_V1X4 = 10'h022, R_V1X5 = 10'h023, R_V1X6 = 10'h024;
 	wire [95:0] gb_spc;
 	wire [31:0] gb_spr;
 	wire [127:0] fb_cnt;
@@ -399,13 +409,15 @@ module saturn_gb_top #(
 	wire [31:0] gb_resets,gb_video;
 	wire [767:0] gb_arb;
 	Saturn #(.RAMH_SLOW(1)) saturn (
-        .GB_MSH(gb_msh), .GB_SSH(gb_ssh), .GB_SCU(gb_scu), .GB_SMPC(gb_smpc), .GB_RESETS(gb_resets), .GB_VIDEO(gb_video), .GB_CDLOSS(gb_cdloss), .GB_VDP1F(gb_vdp1f), .GB_FILM(gb_film), .GB_FILM_SHOW(film_show), .GB_SPC(gb_spc), .GB_SPR(gb_spr), .GB_SCSP(gb_scsp), .GB_VDP2W(gb_vdp2w),
+        .GB_MSH(gb_msh), .GB_SSH(gb_ssh), .GB_SCU(gb_scu), .GB_SMPC(gb_smpc), .GB_RESETS(gb_resets), .GB_VIDEO(gb_video), .GB_CDLOSS(gb_cdloss), .GB_VDP1F(gb_vdp1f), .GB_LATE_EN(~fix_off[0]), .GB_V1L(gb_v1l), .GB_FILM(gb_film), .GB_FILM_SHOW(film_show), .GB_SPC(gb_spc), .GB_SPR(gb_spr), .GB_SCSP(gb_scsp), .GB_VDP2W(gb_vdp2w),
 		.CLK(clk_core),
 		.RST_N(~rst_sys),
 		.EN(~ctl_hold),
 		.SYS_CE_F(SYS_CE_F),
 		.SYS_CE_R(SYS_CE_R),
 		.SRES_N(~(reset | ctl_sres)),
+		.GB_VFIX(~fix_off[11:8]), .GB_ASD(~fix_off[14]),   // rev2 r2.15: on unless R_FIX says off
+		.GB_V1X(gb_v1x), .GB_LATE_OPT(fix_off[2:1]),   // rev2 r2.14: R_FIX [1] = 1 the early change one field only, [2] = 1 the habit forgotten after a field without a request (6 = the rule as r2.13)
 		.PAL(PAL),
 
 		.MEM_A(MEM_A),
@@ -427,6 +439,9 @@ module saturn_gb_top #(
 		.VDP1_VRAM_WE(VDP1_VRAM_WE),
 		.VDP1_VRAM_RD(VDP1_VRAM_RD),
 		.VDP1_VRAM_BLEN(VDP1_VRAM_BLEN),
+		.VDP1_VRAM_BDIR(VDP1_VRAM_BDIR),
+		.VDP1_VRAM_PFA(VDP1_VRAM_PFA),
+		.VDP1_VRAM_PFT(VDP1_VRAM_PFT),
 		.VDP1_VRAM_RDY(VDP1_VRAM_RDY),
 		.VDP1_FB0_A(VDP1_FB0_A),
 		.VDP1_FB0_D(VDP1_FB0_D),
@@ -441,6 +456,7 @@ module saturn_gb_top #(
 		.VDP1_FB_RDY(VDP1_FB_RDY),
 		.VDP1_FB_MODE3(VDP1_FB_MODE3),
 		.VDP1_FB_SEL(VDP1_FB_SEL),
+		.VDP1_FB_SHOW(VDP1_FB_SHOW),
 		.VDP1_FB_DRAW_RDY(VDP1_FB_DRAW_RDY),
 		.VDP1_FB_DRAW_RVALID(VDP1_FB_DRAW_RVALID),
 
@@ -702,6 +718,9 @@ module saturn_gb_top #(
 		.vdp1vram_wr(VDP1_VRAM_WE),
 		.vdp1vram_rd(VDP1_VRAM_RD),
 		.vdp1vram_blen(VDP1_VRAM_BLEN),
+		.vdp1vram_bdir(VDP1_VRAM_BDIR),
+		.vdp1vram_pfa(VDP1_VRAM_PFA),
+		.vdp1vram_pft(VDP1_VRAM_PFT),
 		.vdp1vram_dout(vdp1vram_do),
 		.vdp1vram_busy(vdp1vram_busy),
 
@@ -758,6 +777,7 @@ module saturn_gb_top #(
 		.DCE_R(DCE_R),
 		.VTIM_N(1'b1),                     // display slot always reserved (safe; see spec 1.5)
 		.FB_SEL(VDP1_FB_SEL),
+		.FB_SHOW(VDP1_FB_SHOW),
 		.FB0_A(VDP1_FB0_A), .FB0_D(VDP1_FB0_D), .FB0_WE(VDP1_FB0_WE), .FB0_RD(VDP1_FB0_RD), .FB0_Q(VDP1_FB0_Q),
 		.FB1_A(VDP1_FB1_A), .FB1_D(VDP1_FB1_D), .FB1_WE(VDP1_FB1_WE), .FB1_RD(VDP1_FB1_RD), .FB1_Q(VDP1_FB1_Q),
 		.FB_RDY(VDP1_FB_RDY),
@@ -909,9 +929,18 @@ module saturn_gb_top #(
 			R_DBG:     reg_q = {16'd0, dbg_en};
 			R_PSH:     reg_q = {23'd0, ps_busy, ps_cur};
 			R_FILM:    reg_q = {15'd0, gb_film, film_skips};
+			R_FIX:     reg_q = {16'd0, fix_off};
+			R_V1L:     reg_q = gb_v1l;
 			R_RSEC:    reg_q = {8'd0, ring_sectors};
 			R_CDST:    reg_q = {cdd_stat_wait, ring_err_cnt};
 			R_CDSEC:   reg_q = cdd_stat_sectors;
+			R_V1X0:    reg_q = gb_v1x[ 31:  0];   // rev2 r2.14: {late changes, late erases} carried out
+			R_V1X1:    reg_q = gb_v1x[ 63: 32];   // {late and left to wait, waiting requests lost to the next one}
+			R_V1X2:    reg_q = gb_v1x[ 95: 64];   // {late changes with rows of an erased buffer shown, changes while a drawing ran}
+			R_V1X3:    reg_q = gb_v1x[127: 96];   // {shown fields without a request, late requests r2.13 would have left}
+			R_V1X4:    reg_q = gb_v1x[159:128];   // {early changes taken back, fields begun with an erased buffer, early-written requests, habit count}
+			R_V1X6:    reg_q = gb_v1x[223:192];   // rev2 r2.15: {drawing starts that found a drawing running, hand starts (14 bits), start-wait habit (2 bits)}
+			R_V1X5:    reg_q = gb_v1x[191:160];   // {late erases after line 90, requests that speak against the habit, latest line of a late change with erased rows, latest line of a late request}
 			R_GID0:    reg_q = game_id[127:96];
 			R_GID1:    reg_q = game_id[95:64];
 			R_GID2:    reg_q = game_id[63:32];
@@ -995,7 +1024,7 @@ module saturn_gb_top #(
 			hst <= H_IDLE; hp_req <= 0; h_second <= 0;
 			ctrl <= 20'h47748;                                    // region auto, time_set, core held
 			rtc_lo <= '0; rtc_hi <= '0; rtc_x <= 0;
-			pad_ovr <= '0; dbg_en <= 16'h07FF;
+			pad_ovr <= '0; dbg_en <= 16'h07FF; fix_off <= 16'd0;
 			core_res[0] <= '0; core_res[1] <= '0; core_res[2] <= '0;
 			sram_dirty <= 0;
 			for (integer i=0; i<4; i=i+1) host_cmd[i] <= 0;
@@ -1162,6 +1191,7 @@ module saturn_gb_top #(
 								R_PAD:  pad_ovr <= host_wdata[12:0];
 								R_DBG:  dbg_en  <= host_wdata[15:0];
 								R_PSH:  ps_tgt  <= host_wdata[7:0];
+								R_FIX:  fix_off <= host_wdata[15:0];
 								default: ;
 							endcase
 						end
