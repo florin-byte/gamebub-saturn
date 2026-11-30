@@ -19,6 +19,31 @@ It does not work with the stock firmware; [Why my firmware](#why-my-firmware) ex
 
 If you only want to play, take the zip from the [releases](../../releases), you don't need to build anything.
 
+## New in v0.3.0
+
+**Virtua Cop 2 does not flicker anymore.** The cause was found by [minuitfranck](https://github.com/minuitfranck):
+the game changes its picture right at the end of the vertical blank, and on this core its requests got to the video
+chip too late, because here the CPU waits for its memory more than on a real Saturn. Now we have fixes at two levels:
+
+- at video level, by minuitfranck: a request that comes a little late is still carried out in the frame it was meant
+  for, the video chip draws faster, and the start of a drawing waits a moment for the game's last write. They are
+  three new settings, On by default: "Late VDP1 requests", "Fast VDP1 drawing" and "VDP1 start wait".
+- at memory level, by me: when the CPU needs a line of its work RAM, the core now reads the whole line with one
+  access to the memory chip instead of four, whenever the video does not need the chip. The cache in front of the
+  work RAM is twice as big, 64 KB. So the CPU waits less and the game's requests come in time. They are two new
+  settings: "Long RAM read", On by default, and "RAM-H cache", 64 KB by default.
+
+With everything on I saw no flicker. I also tried them one by one on the console: minuitfranck's rule for the late
+requests takes away most of the flicker, the memory changes take away the rest, and with them the start wait is no
+longer needed. Without the rule for the late requests the flicker stays in one heavy scene only, in front of the
+jewelry shop.
+
+**That is a lot of technical settings, I know. Please leave them as they are.** They are there so you can go back
+to the old behaviour if a game I have not tested has a problem. If you had to change one, please tell me which game.
+In a later version I will decide which of them stay.
+
+Thank you, minuitfranck!
+
 ## New in v0.2.0
 
 **The films are fixed.** In v0.1.0 the intro film of Baku Baku Animal had a dark band that flickered. The issue was
@@ -64,8 +89,6 @@ Not supported:
 
 Known problems:
 
-- Virtua Cop 2: the picture flickers while you aim at the enemies. It did the same in v0.1.0. I don't know the cause
-  yet; it is not the one of the films.
 - The RAM cartridges (1M and 4M) are in the menu and their map is fixed, but I have not tested a game that needs
   one with this build.
 - I have not tested the second pad, and I have not tested the dock and HDMI with this core.
@@ -116,6 +139,11 @@ Z. Use it for games that need the shoulders more than X and Z.
 - Scaler filter: Sharp Bilinear / Bilinear / Integer.
 - Film fix: On / Off. On (the default) keeps the last good picture when a film frame is not ready in time. Off shows
   every frame as it is.
+- Late VDP1 requests, Fast VDP1 drawing, VDP1 start wait: On / Off, On by default. minuitfranck's three changes
+  for Virtua Cop 2, see [New in v0.3.0](#new-in-v030). Leave them on.
+- Long RAM read: On / Off, On by default. The CPU's work RAM is read a whole cache line at a time. Off is the
+  behaviour of v0.2.0. Leave it on.
+- RAM-H cache: 64 KB / 32 KB, 64 KB by default. 32 KB is the size of v0.2.0. Leave it at 64 KB.
 - Reset.
 
 ## Why my firmware
@@ -194,8 +222,10 @@ version may need another try.
 `fpga/vendor/saturn_mister/rtl/` is Saturn_MiSTer at commit `964714a`, unchanged. My changes to it are copies in
 `fpga/vendor/saturn_mister/gb169/patched/` (listed in `inventory.json` there), and the Game Bub side (the SDRAM
 schedule, the memory arbiter, the CD drive that talks to the firmware, video, the top) is in
-`fpga/vendor/saturn_mister/gb/`. `gb169/NOTES.md` has the details of the Vivado port. One test bench is in the repo,
-`fpga/vendor/saturn_mister/gb/tests/gb276/` (the SDRAM schedule, old against new); the others are not here yet.
+`fpga/vendor/saturn_mister/gb/`. `gb169/NOTES.md` has the details of the Vivado port. Two test benches are in the repo, under
+`fpga/vendor/saturn_mister/gb/tests/`: `gb276/` (the SDRAM schedule at the pins, old against new, with the long
+read) and `gb279/` (the memory arbiter and the SDRAM controller with a CPU on the work RAM port; `run_mf.sh`
+there runs minuitfranck's VDP1 benches if you have them). The others are not here yet.
 
 The firmware in this repo is the same as in [retrobub-firmware](https://github.com/florin-byte/retrobub-firmware)
 v0.6.0.
@@ -203,6 +233,6 @@ v0.6.0.
 ## Thanks
 
 To srg320 and the MiSTer contributors for the Saturn core, to Eli Lipsitz for the Game Bub and its framework, to
-[minuitfranck](https://github.com/minuitfranck) for finding the film issue and for the changes listed in [New in v0.2.0](#new-in-v020), to Jorge Cwik for the FX68K, and to everybody listed in [THIRD-PARTY.md](THIRD-PARTY.md).
+[minuitfranck](https://github.com/minuitfranck) for finding the film issue and the cause of the Virtua Cop 2 flicker, and for his changes listed in [New in v0.3.0](#new-in-v030) and [New in v0.2.0](#new-in-v020), to Jorge Cwik for the FX68K, and to everybody listed in [THIRD-PARTY.md](THIRD-PARTY.md).
 
 No games and no BIOS are included.
