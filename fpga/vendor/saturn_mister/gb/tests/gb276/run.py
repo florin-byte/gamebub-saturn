@@ -21,12 +21,18 @@ vdp_wr
 wr_h
 `endif
 ) begin""")
-    assert mutated != original and "GB276_MUT_SLOT5" in mutated
+    # GB-279: a long read allowed in an epoch with VDP2 access
+    mutated = mutated.replace("wire g_lgo   = c_long & vdp_idle;",
+        "wire g_lgo   = c_long\n`ifndef GB279_MUT_LONG\n & vdp_idle\n`endif\n;")
+    mutated = mutated.replace("wire g_lr_c  = (cst == C_RL) & ~sl[0] & ~sl_0 & vdp_idle;",
+        "wire g_lr_c  = (cst == C_RL) & ~sl[0] & ~sl_0\n`ifndef GB279_MUT_LONG\n & vdp_idle\n`endif\n;")
+    assert mutated != original and "GB276_MUT_SLOT5" in mutated and mutated.count("GB279_MUT_LONG") == 2
     (stage / "candidate.sv").write_text(mutated)
     variants = [("before", base / "saturn_sdram_before.sv", "GB276_BEFORE"),
                 ("after", stage / "candidate.sv", None),
                 ("mut_read", stage / "candidate.sv", "GB276_MUT_READ"),
-                ("mut_slot5", stage / "candidate.sv", "GB276_MUT_SLOT5")]
+                ("mut_slot5", stage / "candidate.sv", "GB276_MUT_SLOT5"),
+                ("mut_long", stage / "candidate.sv", "GB279_MUT_LONG")]
     for name, rtl, define in variants:
         cmd = ["verilator", "--cc", "--exe", "--build", "-j", "4", "-Wno-fatal",
                "--top-module", "tb_timing", "--Mdir", str(stage / name),
@@ -50,7 +56,7 @@ wr_h
         if name.startswith("mut_") and result.returncode == 0:
             print("FAIL: mutation escaped detection")
             return 1
-    print("PASS: before / after ran to the end, both mutations were caught.")
+    print("PASS: before / after ran to the end, the three mutations were caught.")
     return 0
 
 

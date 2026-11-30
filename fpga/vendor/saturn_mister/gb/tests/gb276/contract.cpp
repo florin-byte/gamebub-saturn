@@ -106,6 +106,13 @@ struct Runner {
     unsigned scsp_expect=0;
     bool scsp_pending=false;
     std::deque<unsigned> gen_expected;
+    // GB-279: accepted generic reads wait here for their READ at the pins; a READ without auto-precharge starts
+    // a long read (three more READs, the next pairs of the group of eight words, wrapping).
+    struct GenRead { unsigned index; bool lng; };
+    std::deque<GenRead> gen_reads;
+    std::deque<unsigned> gen_flags;
+    unsigned long_left=0, long_base=0; U long_reads=0, kind_words[8]={0,0,0,0,0,0,0,0};
+    int long_mode=std::getenv("GB279_LONG")?std::atoi(std::getenv("GB279_LONG")):2;   // 0 never, 1 always, 2 mixed
     std::deque<Request> gen_writes, scsp_writes;
     std::array<std::deque<unsigned>,4> vdp_expected;
     std::deque<unsigned> scsp_expected;
@@ -124,7 +131,7 @@ struct Runner {
     void edge() {
         ++cycle;d.clk=0;d.dq_in=mem.input(cycle);d.eval();
         unsigned sl=d.slot, adv=d.advance;
-        bool gr=d.gen_read,sr=d.scsp_read,sw=d.scsp_write,gw=d.gen_write;
+        bool gr=d.gen_read,sr=d.scsp_read,sw=d.scsp_write,gw=d.gen_write,glr=d.gen_lread;
         bool pv=d.pub_vdp,ps=d.pub_scsp;unsigned pi=d.pub_idx;
         if(d.transfer) served=captured;
         if(d.capture) captured={d.wr_a,d.wr_b,d.din_a,d.din_b,d.addr_a0,d.addr_b0};
@@ -145,7 +152,7 @@ struct Runner {
             else {
                 unsigned b=((d.g_addr>>23)&1)?0:2;b|=(d.g_addr>>22)&1;
                 unsigned i=(b*8192+((d.g_addr>>9)&8191))*512+(d.g_addr&(b<2?255:511));
-                gen_expected.push_back(mem.words[i]);gen_expected.push_back(mem.words[i^1]);
+                gen_reads.push_back({i,bool(d.g_long)});
             }
         }
         if(cmd==4) {
@@ -177,7 +184,25 @@ struct Runner {
         if(cmd==5) {
             unsigned i=mem.index(d.bank,d.addr);
             if(sr) { scsp_expected.push_back(mem.words[i]);++scsp_reads; }
-            else if(!gr) {
+            else if(gr) {
+                if(long_left) fail("generic READ inside a long read");
+                if(gen_reads.empty()) fail("generic READ without an accepted request");
+                auto q=gen_reads.front();gen_reads.pop_front();
+                if(i!=q.index) fail("generic READ address mismatch");
+                bool lng=!(d.addr&0x400);
+                if(lng && !q.lng) fail("long read that was not asked for");
+                if(lng) {long_left=3;long_base=i;++long_reads;}
+                gen_expected.push_back(mem.words[i]);gen_expected.push_back(mem.words[i^1]);
+                gen_flags.push_back(lng);gen_flags.push_back(lng);
+            } else if(glr) {
+                if(!long_left) fail("long READ without a long read");
+                unsigned n=4-long_left, want=(long_base&~7u)|((((long_base&7)>>1)+n)&3)<<1|(long_base&1);
+                if(i!=want) fail("long READ address mismatch");
+                if(bool(d.addr&0x400)!=(long_left==1)) fail("long READ auto-precharge on the wrong READ");
+                --long_left;
+                gen_expected.push_back(mem.words[i]);gen_expected.push_back(mem.words[i^1]);
+                gen_flags.push_back(1);gen_flags.push_back(1);
+            } else {
                 unsigned ix=d.bank*2+(sl>>3);
                 vdp_expected[ix].push_back((unsigned(mem.words[i])<<16)|mem.words[i^1]);
             }
@@ -203,7 +228,9 @@ struct Runner {
         }
         if(d.g_rvalid) {
             if(gen_expected.empty() || d.g_rdata!=gen_expected.front()) fail("generic read value/order mismatch");
-            gen_expected.pop_front();++reads;
+            gen_expected.pop_front();++reads; if(scenario<128) ++kind_words[scenario%8];
+            if(!before && unsigned(d.g_rlong)!=gen_flags.front()) fail("g_rlong does not match the READ");
+            gen_flags.pop_front();
         }
         if(pv) {
             if(vdp_expected[pi].empty()) fail("VDP2 publish without READ");
@@ -251,7 +278,8 @@ struct Runner {
             unsigned gv=(r%7==0 && !d.g_we);
             d.g_addr=(gv<<23)|(b<<22)|(gv?0x100:0x20000)|(r&127);
             d.g_wdata=r>>16;d.g_be=1+r%3;
-            if(meas) {d.g_we=0;d.g_addr=0x20000|(r&127);}
+            d.g_long=(!before && !d.g_we && !gv) ? (long_mode==2 ? ((r>>12)&1) : long_mode) : 0;
+            if(meas) {d.g_we=0;d.g_addr=0x20000|(r&127);d.g_long=(!before && long_mode==1);}
         }
         // Requests are held for four clocks (longer than a swallowed period).
         // At least 64 clocks separate them, with varied request phase.
@@ -267,7 +295,9 @@ struct Runner {
         for(unsigned t=0;t<2097152;++t) {traffic(t,(t/65536)%16);edge();}
         d.wr_a=d.wr_b=d.rd_a=d.rd_b=d.ch2rd=d.ch2wr=d.g_req=0;d.core_ce=1;
         for(unsigned t=0;t<128;++t) edge();
-        if(meas) for(int k=0;k<8;k++) std::printf("MEASURE variant=%s kind=%d reads_per_1000_clocks=%.1f\n",before?"before":"after",k,kind_acks[k]/(16*8192/1000.0));
+        if(meas) for(int k=0;k<8;k++) std::printf("MEASURE variant=%s kind=%d reads_per_1000_clocks=%.1f words_per_1000_clocks=%.1f\n",before?"before":"after",k,kind_acks[k]/(16*8192/1000.0),kind_words[k]/(16*8192/1000.0));
+        if(long_left || !gen_flags.empty()) fail("a generic read did not finish");
+        std::printf("LONG variant=%s long_reads=%llu\n",before?"before":"after",(unsigned long long)long_reads);
         std::printf("RESULT variant=%s cycles=%llu generic_words=%llu generic_acks=%llu writes=%llu scsp_reads=%llu vdp_reads=%llu scsp_max=%llu\n",
             before?"before":"after",(unsigned long long)cycle,(unsigned long long)reads,(unsigned long long)acks,
             (unsigned long long)writes,(unsigned long long)scsp_reads,(unsigned long long)vdp_reads,(unsigned long long)scsp_max);

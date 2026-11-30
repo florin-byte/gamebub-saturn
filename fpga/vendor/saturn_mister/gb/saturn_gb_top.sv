@@ -570,6 +570,7 @@ module saturn_gb_top #(
 
 	// ================================================================ SDRAM controller
 	wire        g_req, g_we, g_burst2, g_ack, g_rvalid;
+	wire        g_long, g_rlong, g_alng;     // GB-279: long generic read (a RAM-H half from one row opening)
 	wire [24:1] g_addr;
 	wire [15:0] g_wdata, g_rdata;
 	wire [ 1:0] g_be;
@@ -615,6 +616,7 @@ module saturn_gb_top #(
 
 		.g_req(g_req), .g_we(g_we), .g_addr(g_addr), .g_wdata(g_wdata), .g_be(g_be),
 		.g_burst2(g_burst2), .g_ack(g_ack), .g_rdata(g_rdata), .g_rvalid(g_rvalid),
+		.g_long(g_long), .g_rlong(g_rlong), .g_alng(g_alng),
 
 		.ref_overdue(ref_overdue),
 		.dbg_ref_debt(dbg_ref_debt),
@@ -754,6 +756,7 @@ module saturn_gb_top #(
 
 		.g_req(g_req), .g_we(g_we), .g_addr(g_addr), .g_wdata(g_wdata), .g_be(g_be),
 		.g_burst2(g_burst2), .g_ack(g_ack), .g_rdata(g_rdata), .g_rvalid(g_rvalid),
+		.g_long(g_long), .g_rlong(g_rlong), .g_alng(g_alng), .long_en(~fix_off[12]),   // R_FIX [12] = 1: no long reads
 
 		.gb_diag(gb_arb),.rh_write_lost(rh_write_lost),.rh_write_noedge(rh_write_noedge),
 		.dbg_tag_err(dbg_tag_err)

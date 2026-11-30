@@ -227,6 +227,24 @@
           "value": "0x4000"
         }
       ]
+    },
+    {
+      "id": 14,
+      "label": "Long RAM read",
+      "address": "0x4c",
+      "mask": "0xffffefff",
+      "type": "list",
+      "default": "0x0",
+      "items": [
+        {
+          "label": "On",
+          "value": "0x0"
+        },
+        {
+          "label": "Off",
+          "value": "0x1000"
+        }
+      ]
     }
   ]
 }

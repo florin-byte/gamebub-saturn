@@ -399,9 +399,13 @@ module saturn_mem_arbiter #(
 	output reg [15:0]  g_wdata,
 	output reg [ 1:0]  g_be,
 	output             g_burst2,
+	output reg         g_long = 0,       // GB-279: this read may be a long read (the four pairs of a RAM-H half)
 	input              g_ack,
+	input              g_alng,           // GB-279: with g_ack: the accepted read is meant to be long
 	input      [15:0]  g_rdata,
 	input              g_rvalid,
+	input              g_rlong,          // GB-279: with g_rvalid: the word belongs to a long read (8 words)
+	input              long_en,          // GB-279: 1 = RAM-H fills ask for long reads
 
 	output reg [767:0] gb_diag,
     output reg [31:0] rh_write_lost=0, rh_write_noedge=0,
@@ -432,6 +436,9 @@ module saturn_mem_arbiter #(
 	reg  [ 2:0] ret_cli = '0;
 	reg  [11:0] ret_aux = '0;
 	reg  [31:0] ret_d = '0;
+	// GB-279: a long read returns four pairs for one tag. ret_lng: the pair is one of them (ret_aux[1:0] counts
+	// up from the tag's, wrapping). ret_last: the last pair of its read (always set for an ordinary read).
+	reg         ret_lng = 0, ret_last = 1;
 
 	// host-write flushes per region
 	reg fl_ramh = 0, fl_raml = 0, fl_vram = 0, fl_cdr = 0, fl_ring = 0, fl_cart = 0;
@@ -526,9 +533,17 @@ module saturn_mem_arbiter #(
 	reg  [ 3:0] f_iss = '0, f_got = '0;
 	reg  [ 1:0] f_first = '0;
 	reg         fe_req = 0;            // all four longs are in: mark the half valid
+	// GB-279: a fill request asks for a long read. If the controller accepts it as one (g_alng with g_ack, an
+	// epoch without VDP2 access) it returns four longs from one row opening, the asked one first, then upward,
+	// wrapping, and nothing more is asked for; a long the fill already has comes a second time. Otherwise the
+	// fill goes on pair by pair, exactly as before. No request is granted between a long request's grant and
+	// its accept. A long read that comes back as an ordinary one (the epoch of its READ had VDP2 access after
+	// all) is marked in its tag (aux bit 2): the longs still missing are asked for again.
+	reg         f_lq = 0;              // a long read is under way for this fill
+	reg         f_wack = 0;            // a request of this fill that asks for a long read waits for its accept
 	// RAM-H reads return in the order of their grants, so the reads of a dropped or restarted fill are
 	// exactly the next rh_drop returns (GB-249: a wrapping generation number let old words into a new fill).
-	reg  [ 2:0] rh_infl = '0;          // RAM-H reads granted and not yet returned
+	reg  [ 2:0] rh_infl = '0;          // RAM-H reads granted and not yet returned (GB-279: to their last pair)
 	reg  [ 2:0] rh_drop = '0;          // of those, the oldest rh_drop belong to a dropped fill
 
 	// ---- prefetch request
@@ -580,26 +595,28 @@ module saturn_mem_arbiter #(
 		for (int j = 3; j >= 0; j--)
 			if (!f_iss[f_first + 2'(j)]) f_k = f_first + 2'(j);
 	end
-	wire        f_want = f_act & ~(&f_iss) & ~rh_wop & ~rh_wr_edge;
+	wire        f_want = f_act & ~(&f_iss) & ~rh_wop & ~rh_wr_edge & ~f_wack;
+	wire        f_lrq  = long_en & ~f_lq;              // GB-279: ask for a long read
 
 	assign rq[C_RAMH]     = ~rst & (rh_wop | (f_want & ~f_pf));
 	assign rq_we[C_RAMH]  = rh_wop;
 	assign rq_a[C_RAMH]   = rh_wop ? {4'h1, rh_fa, rh_w_lo} : {4'h1, f_line, f_half, f_k, 1'b0};
 	assign rq_d[C_RAMH]   = rh_w_lo ? rh_fd[15:0] : rh_fd[31:16];
 	assign rq_be[C_RAMH]  = rh_w_lo ? rh_fbe[1:0] : rh_fbe[3:2];
-	assign rq_aux[C_RAMH] = {10'd0, f_k};
+	assign rq_aux[C_RAMH] = {9'd0, f_lrq, f_k};
 
 	assign rq[C_PF]       = ~rst & f_want & f_pf;
 	assign rq_we[C_PF]    = 1'b0;
 	assign rq_a[C_PF]     = {4'h1, f_line, f_half, f_k, 1'b0};
 	assign rq_d[C_PF]     = '0;
 	assign rq_be[C_PF]    = '0;
-	assign rq_aux[C_PF]   = {10'd0, f_k};
+	assign rq_aux[C_PF]   = {9'd0, f_lrq, f_k};
 
 	wire        rh_rgnt   = (gnt[C_RAMH] & ~rh_wop) | gnt[C_PF];
 	wire        rh_ret    = ret_v && ret_cli == C_RAMH;
 	wire        rh_ret_ok = rh_ret && rh_drop == 3'd0 && f_act;
-	wire [ 2:0] rh_infl_n = rh_infl + 3'(rh_rgnt) - 3'(rh_ret);   // in flight after this clk
+	wire        rh_ret_l  = rh_ret & ret_last;         // GB-279: a read is over at its last pair
+	wire [ 2:0] rh_infl_n = rh_infl + 3'(rh_rgnt) - 3'(rh_ret_l);   // in flight after this clk
 	wire [ 1:0] rh_retk   = ret_aux[1:0];
 
 	// data write port: a fill long, else the pending CPU update
@@ -683,11 +700,21 @@ module saturn_mem_arbiter #(
 
 		// fill bookkeeping
 		rh_infl <= rh_infl_n;
-		if (rh_ret && rh_drop != 3'd0) rh_drop <= rh_drop - 3'd1;
-		if (rh_rgnt) f_iss[f_k] <= 1;
+		if (rh_ret_l && rh_drop != 3'd0) rh_drop <= rh_drop - 3'd1;
+		if (rh_rgnt) begin
+			f_iss[f_k] <= 1;
+			if (f_lrq) f_wack <= 1;
+		end
+		// GB-279: the accept of that request (it is the one in the issue register: nothing was granted since)
+		if (g_ack && f_wack) begin
+			f_wack <= 0;
+			if (g_alng) begin f_iss <= 4'hF; f_lq <= 1; end
+		end
 		if (rh_ret_ok) begin
 			f_got[rh_retk] <= 1;
 			if (&(f_got | (4'd1 << rh_retk))) fe_req <= 1;
+			// GB-279: the long read came back as an ordinary one: the longs still missing are asked for again
+			if (f_lq && ret_aux[2] && !ret_lng) begin f_iss <= f_got | (4'd1 << rh_retk); f_lq <= 0; end
 		end
 		if (rc_wu) upd_v <= 0;
 
@@ -758,7 +785,7 @@ module saturn_mem_arbiter #(
 							f_act <= 1; f_pf <= 0; fe_req <= 0; pf_req <= 0;
 							f_line <= k_line; f_half <= k_half; f_set <= k_set; f_way <= x_way;
 							f_ent <= x_ent;
-							f_iss <= '0; f_got <= '0; f_first <= rd_a[3:2]; rh_drop <= rh_infl_n;
+							f_iss <= '0; f_got <= '0; f_first <= rd_a[3:2]; rh_drop <= rh_infl_n; f_lq <= 0; f_wack <= 0;
 							rd_wait <= 1;
 						end
 					end
@@ -766,7 +793,10 @@ module saturn_mem_arbiter #(
 					f_act <= 1; f_pf <= 1; fe_req <= 0;
 					f_line <= k_line; f_half <= k_half; f_set <= k_set; f_way <= x_way;
 					f_ent <= x_ent;
-					f_iss <= '0; f_got <= '0; f_first <= 2'd0;
+					f_iss <= '0; f_got <= '0; f_first <= 2'd0; f_lq <= 0; f_wack <= 0;
+					// GB-279: a long read returns a long its fill already had; that pair can still be on its way
+					// when the fill is complete and the prefetch is set up
+					rh_drop <= rh_infl_n;
 				end
 			end
 			default: sq <= Q_IDLE;
@@ -776,7 +806,7 @@ module saturn_mem_arbiter #(
 		// may be older than the write); otherwise the cached long is updated after a lookup.
 		if (rh_wr_edge) begin
 			if (f_act && f_line == ramh_addr[19:5] && f_half == ramh_addr[4]) begin
-				f_iss <= '0; f_got <= '0; fe_req <= 0; rh_drop <= rh_infl_n;
+				f_iss <= '0; f_got <= '0; fe_req <= 0; rh_drop <= rh_infl_n; f_lq <= 0; f_wack <= 0;
 			end
 			if (sq != Q_SWEEP && !sweep_req) begin
 				if (wu_pend) sweep_req <= 1;                           // cannot queue two: start from empty
@@ -1176,6 +1206,7 @@ module saturn_mem_arbiter #(
 			g_addr  <= {gnt[C_HOST] & host_vdp & ~mx_we, mx_a};
 			g_wdata <= mx_d;
 			g_be    <= mx_be;
+			g_long  <= rh_rgnt & f_lrq;
 		end
 
 		// bookkeeping, one cycle after the grant (blk hides the delay)
@@ -1204,7 +1235,9 @@ module saturn_mem_arbiter #(
 	reg  [ 1:0] tq_w = '0, tq_r = '0;
 	reg         rv_ph = 0;
 	reg  [15:0] rw0 = '0;
-	wire        tq_pop = g_rvalid & rv_ph & (tq_n != 0);
+	reg  [ 1:0] lq = '0;                 // GB-279: pairs of the long read at the head already returned
+	wire        lq_end = ~g_rlong | (lq == 2'd3);
+	wire        tq_pop = g_rvalid & rv_ph & (tq_n != 0) & lq_end;
 	wire [14:0] tq_head = tq[tq_r];
 
 	// Host and ring tags survive core reset, including a concurrent push/pop.
@@ -1242,16 +1275,18 @@ module saturn_mem_arbiter #(
 				if (tq_n != 0) begin
 					ret_v   <= (tq_head[14:12] != T_DROP) && !(rst && tag_core(tq_head[14:12]));
 					ret_cli <= tq_head[14:12];
-					ret_aux <= tq_head[11:0];
+					ret_aux <= g_rlong ? {tq_head[11:2], tq_head[1:0] + lq} : tq_head[11:0];
 					ret_d   <= {rw0, g_rdata};
-					tq_r    <= tq_r + 2'd1;
+					ret_lng <= g_rlong; ret_last <= lq_end;
+					if (lq_end) begin tq_r <= tq_r + 2'd1; lq <= '0; end
+					else lq <= lq + 2'd1;
 				end else dbg_tag_err <= 1;
 			end
 		end
 		tq_n <= tq_n + 3'(tp_v) - 3'(tq_pop);
 
 		if (!sdram_ready) begin          // the controller forgets everything too
-			tq_w <= '0; tq_r <= '0; tq_n <= '0; rv_ph <= 0; ret_v <= 0;
+			tq_w <= '0; tq_r <= '0; tq_n <= '0; rv_ph <= 0; ret_v <= 0; lq <= '0;
 		end
 	end
 

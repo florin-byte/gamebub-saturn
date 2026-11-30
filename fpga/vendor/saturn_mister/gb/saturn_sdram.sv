@@ -35,6 +35,15 @@
 // CPU is one half: words 0 / 1 in slots 0..7, words 2 / 3 in slots 8..15). In the other half no write row is
 // opened and nothing is driven on DQ, and the generic port and the SCSP use that half as they use a half of an
 // epoch without a VDP2 write. Before, the generic port stood still for the whole epoch.
+// GB-279: with g_long a generic read is a long read where the schedule has room: in an epoch without VDP2
+// access the READ at slot 0 / 8 is followed by three more on the same open row at slots 2, 4 and 6 (the next
+// three word pairs of the same group of eight words, wrapping), only the last with auto-precharge. Eight words
+// come back on DQ in eight consecutive clocks (slots 3..7 and 0..2 of the next half), each with g_rlong high.
+// One row opening then carries eight words instead of two; the bank limit is two openings per epoch (tRC).
+// g_alng, with g_ack, says that the accepted read is meant to be long: the epoch of its ACT has no VDP2 access.
+// Without it the read is an ordinary one of two words, as before. An ACT at slot 13 has its READ in the next
+// epoch: if that one has VDP2 access after all, the read is an ordinary one too (g_rlong low on its words) and
+// the caller asks for the other pairs again.
 // A generic READ never runs in a half with VDP2 write data (its data would meet the write data): its row
 // stays open until the next half without. In the SCSP's bank the generic port still needs a whole epoch
 // without a VDP2 write (its row must not stay open there).
@@ -106,9 +115,12 @@ module saturn_sdram #(
 	input      [15:0]  g_wdata,
 	input      [ 1:0]  g_be,
 	input              g_burst2,
+	input              g_long,         // GB-279: a long read if the epoch allows it (reads only)
 	output reg         g_ack,
+	output reg         g_alng = 0,     // GB-279: with g_ack: this read is meant to be a long read
 	output reg [15:0]  g_rdata,
 	output reg         g_rvalid,
+	output reg         g_rlong = 0,    // GB-279: with g_rvalid: this word belongs to a long read (8 words)
 
 	// debug
 	output reg         ref_overdue,    // sticky: more than REF_LIM refreshes owed (the 64 ms of a row may be exceeded)
@@ -353,12 +365,14 @@ module saturn_sdram #(
 	wire        s_rd_edge;                             // a new SCSP read request (used on adv only)
 
 	// ---------------------------------------------------------------- SCSP / generic contexts (GB-255: separate)
-	localparam [1:0] C_IDLE = 2'd0, C_WW = 2'd1, C_RW = 2'd2;
+	localparam [1:0] C_IDLE = 2'd0, C_WW = 2'd1, C_RW = 2'd2, C_RL = 2'd3;   // C_RL: GB-279, a long read under way
 	localparam bit   SB = SCSP_BANK3;           // the SCSP's bank among 2 / 3
 	// generic
 	reg [ 1:0] cst = C_IDLE;
 	reg        c_bk, c_b2;
 	reg        c_gv = 0;           // GB-232: generic read of a VDP2 bank (0 / 1)
+	reg        c_long = 0;         // GB-279: the accepted read asked for a long read
+	reg [ 1:0] c_n = '0;           // GB-279: READs of the long read still to go
 	reg [ 8:0] c_col;
 	reg [15:0] c_dat;
 	reg [ 1:0] c_be;
@@ -450,6 +464,15 @@ module saturn_sdram #(
 	wire g_act_r = sl_5 & (~sl[3] | (g2_en & ~gv & ~g_same)) & can_start_g & g_rd_req & (bbusy[gb] == 0)
 	             & (~gv | vdp_idle) & ~s_cmd & ~(ref_hi & vdp_wr);
 	wire g_rd_c  = sl_0 & (cst == C_RW) & g_rdy & ~wr_h & (sl[3] | ~c_gv) & ~s_cmd & ~rdq & (sst != C_WW);
+	// GB-279: the READ at slot 0 / 8 starts a long read if this epoch has no VDP2 access (w_* of the epoch are
+	// valid from slot 0). Its other three READs take slots 2, 4 and 6: the VDP2 has no command there in such an
+	// epoch, the SCSP never has one at an even slot other than 0 / 8, and the generic port and the refresh need
+	// cst = C_IDLE. Their words are on DQ at slots 5..7 and 0..2 of the next half: a write drives DQ at slot 3
+	// or later, an SCSP read's words are at slots 3 and 4, the VDP2's at 7 / 0 and 1 / 2 after its own READs.
+	// asked for, not in the SCSP's bank (the row would stay open too long) and the epoch of the ACT is idle
+	wire g_lask  = g_long & ~gv & ~g_same & vdp_idle;
+	wire g_lgo   = c_long & vdp_idle;
+	wire g_lr_c  = (cst == C_RL) & ~sl[0] & ~sl_0 & vdp_idle;
 
     // Passive probes: count each blocked read once; latency ends at dout2 latch.
     reg [31:0] scsp_age=0;
@@ -489,6 +512,7 @@ module saturn_sdram #(
 		dq_oe  <= 0;
 		dqm    <= 2'b00;
 		g_ack  <= 0;
+		g_alng <= 0;
 		g_rvalid <= 0;
 
 		tg[0] <= tg_nx; tg_nx <= '0;
@@ -543,7 +567,7 @@ module saturn_sdram #(
 `else
 				K_SCSP: stg2 <= dq_c;
 `endif
-				default: begin g_rdata <= dq_c; g_rvalid <= 1; end
+				default: begin g_rdata <= dq_c; g_rvalid <= 1; g_rlong <= tg[4].idx[0]; end
 			endcase
 		end
 		// core time: publish to VDP2 / SCSP when the same tag reaches vt[4]. A word of the newest
@@ -702,18 +726,30 @@ module saturn_sdram #(
 			// The READ waits for a half without VDP2 write data (w_wh of the new epoch is latched at slot 0).
 			if (g_act_r) begin
 				{ras_n, cas_n, we_n} <= ACT; ba <= {~gv, gb}; a <= g_addr[22:10];
-				cst <= C_RW; c_bk <= gb; c_col <= g_addr[9:1]; c_gv <= gv;
+				cst <= C_RW; c_bk <= gb; c_col <= g_addr[9:1]; c_gv <= gv; c_long <= g_lask; g_alng <= g_lask;
 				c_b2 <= g_burst2; g_ack <= 1; rcd <= 3'(RCD_C - 1); g_rdy <= 0;
 			end
 			if (g_rd_c) begin
 				{ras_n, cas_n, we_n} <= RD; ba <= {~c_gv, c_bk};
-				a <= {2'b00, 1'b1, 1'b0, c_col};
-				tg[0] <= '{v: 1'b1, kind: K_GEN, idx: 2'd0, last: 1'b0};
-				tg_nx <= '{v: c_b2, kind: K_GEN, idx: 2'd0, last: 1'b1};
-				vt[0] <= '{v: 1'b1, kind: K_GEN, idx: 2'd0, last: 1'b0};
-				vt_nx <= '{v: c_b2, kind: K_GEN, idx: 2'd0, last: 1'b1};
-				bbusy[c_bk] <= 4'(RDP_C - 1);
-				cst <= C_IDLE; rdq <= 1;
+				a <= {2'b00, ~g_lgo, 1'b0, c_col};              // GB-279: no auto-precharge while more READs follow
+				tg[0] <= '{v: 1'b1, kind: K_GEN, idx: {1'b0, g_lgo}, last: 1'b0};
+				tg_nx <= '{v: c_b2 | g_lgo, kind: K_GEN, idx: {1'b0, g_lgo}, last: 1'b1};
+				vt[0] <= '{v: 1'b1, kind: K_GEN, idx: {1'b0, g_lgo}, last: 1'b0};
+				vt_nx <= '{v: c_b2 | g_lgo, kind: K_GEN, idx: {1'b0, g_lgo}, last: 1'b1};
+				rdq <= 1;
+				if (g_lgo) begin cst <= C_RL; c_n <= 2'd3; c_col[2:1] <= c_col[2:1] + 2'd1; end
+				else begin bbusy[c_bk] <= 4'(RDP_C - 1); cst <= C_IDLE; end
+			end
+			// GB-279: the second to fourth READ of a long read, slots 2 / 4 / 6
+			if (g_lr_c) begin
+				{ras_n, cas_n, we_n} <= RD; ba <= {1'b1, c_bk};
+				a <= {2'b00, (c_n == 2'd1), 1'b0, c_col};
+				tg[0] <= '{v: 1'b1, kind: K_GEN, idx: 2'd1, last: 1'b0};
+				tg_nx <= '{v: 1'b1, kind: K_GEN, idx: 2'd1, last: 1'b1};
+				vt[0] <= '{v: 1'b1, kind: K_GEN, idx: 2'd1, last: 1'b0};
+				vt_nx <= '{v: 1'b1, kind: K_GEN, idx: 2'd1, last: 1'b1};
+				c_n <= c_n - 2'd1; c_col[2:1] <= c_col[2:1] + 2'd1;
+				if (c_n == 2'd1) begin bbusy[c_bk] <= 4'(RDP_C - 1); cst <= C_IDLE; end
 			end
 
 			// ------------------------------------------------ refresh (VDP2-idle period, slot 3)
