@@ -33,7 +33,11 @@ class SaturnCore extends Module with Core {
     val sdram = new SdramV0()
     val sram = new SramV0()
   })
-  require(boardRev == 2, "Saturn integration currently supports rev2 only")
+  // GB-283: rev4 has the same SDRAM chip type (two on one bus: the platform holds the second off) and the SRAM.
+  // Its phase window, measured on one rev4 board with the MemTest core (Toady M, 2026-12-01, cold and
+  // after 15 minutes, the same): steps 0x074..0x145 x 25.97 ps (3.01..8.44 ns) for chip 0, so 210 degrees
+  // (5.09 ns) is inside it there too.
+  require(boardRev == 2 || boardRev == 4, "Saturn integration supports rev2 and rev4 only")
   HandheldTop.overlayFullDepth = false
   val pll = Module(new MMCM(50000000, 1, 20.625, Seq(
     MMCM.ClockOut(18), MMCM.ClockOut(9), MMCM.ClockOut(9, phase = sdramPhaseDegrees),

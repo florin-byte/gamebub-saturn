@@ -1,0 +1,62 @@
+{
+  "files": [
+    {
+      "id": 0,
+      "label": "Disc bin/iso",
+      "extensions": [
+        "bin",
+        "iso"
+      ],
+      "user_selected": true,
+      "optional": true,
+      "read_only": true,
+      "on_demand": true,
+      "max_transfer_speed": 2000
+    },
+    {
+      "id": 1,
+      "label": "BIOS",
+      "filename": "bios.bin",
+      "optional": false,
+      "read_only": true,
+      "address": "0x10300000",
+      "exact_size": "0x80000",
+      "max_transfer_speed": 5000
+    },
+    {
+      "id": 2,
+      "label": "Backup RAM",
+      "filename": "backup.sav",
+      "optional": true,
+      "initialize": true,
+      "address": "0x10380000",
+      "exact_size": "0x10000",
+      "max_size": "0x10000",
+      "max_transfer_speed": 5000
+    },
+    {
+      "id": 4,
+      "label": "Cartridge backup",
+      "filename": "cartridge.sav",
+      "optional": true,
+      "initialize": true,
+      "address": "0x10800000",
+      "exact_size": "0x100000",
+      "max_size": "0x100000",
+      "max_transfer_speed": 5000
+    },
+    {
+      "id": 10,
+      "label": "Cue sheet",
+      "extensions": [
+        "cue"
+      ],
+      "dependent_on_0": true,
+      "optional": true,
+      "read_only": true,
+      "address": "0x20000000",
+      "max_size": "0x4000",
+      "max_transfer_speed": 1000
+    }
+  ]
+}

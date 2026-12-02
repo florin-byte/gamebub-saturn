@@ -169,6 +169,8 @@ def build(
 
     if saturn_shell:
         all_files.append(project_root / "vendor/saturn_mister/gb/saturn.xdc")
+        # The SDRAM controller's region, next to the pins of this board (rev2 and rev4 only).
+        all_files.append(project_root / f"vendor/saturn_mister/gb/saturn_pblock_{target.name.removeprefix('gamebub_')}.xdc")
 
     for file in all_files:
         spec = EXTENSION_FILE_TYPES.get(file.suffix.lower())

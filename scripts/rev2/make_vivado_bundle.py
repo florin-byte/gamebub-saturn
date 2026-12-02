@@ -263,6 +263,12 @@ def main() -> None:
         constraint.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(vendor / "gb/saturn.xdc", constraint)
         files.append(constraint)
+        # The SDRAM controller's region, next to the pins of this board.
+        pblock = vendor / f"gb/saturn_pblock_{args.target.removeprefix('gamebub_')}.xdc"
+        if not pblock.exists():
+            sys.exit(f"Saturn has no SDRAM region for {args.target}: {pblock.name} is missing")
+        shutil.copy2(pblock, constraint.with_name(pblock.name))
+        files.append(constraint.with_name(pblock.name))
         # Not a project file: vivado_direct_impl.tcl sources it after the constraints are loaded.
         shutil.copy2(vendor / "gb/saturn_checks.tcl", constraint.with_name("saturn_checks.tcl"))
 

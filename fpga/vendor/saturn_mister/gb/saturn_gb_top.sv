@@ -203,6 +203,13 @@ module saturn_gb_top #(
 	reg [2:0] boot_state;
 	reg boot_wanted, boot_mounted, boot_error, probe_has_disc, fw_silent;
 	reg toc_ok, swap_req;
+	// GB-282: firmware without DiscGetToc (the stock one) loads Game.cue, a file that depends on file 0, as
+	// file CUE_FILE_ID; gb_cue_toc reads it and writes the same table. A table from the firmware wins.
+	localparam [31:0] CUE_FILE_ID = 32'd10;
+	reg  cue_loading = 0, cue_taken = 0, cue_start = 0, cue_stop = 0, cue_stb = 0, cue_fin = 0, ring_mounted_d = 0;
+	wire cue_rdy, cue_valid, cue_ok, cue_we;
+	wire [8:0]  cue_wa;
+	wire [31:0] cue_wd;
 	reg [28:0] boot_timer;
 	wire ring_req;
 	wire toc_owner   = boot_state == B_TOC || boot_state == B_TOCCLR;
@@ -838,10 +845,10 @@ module saturn_gb_top #(
 		.CD_AUDIO(CD_AUDIO),
 		.disc_insert(cmd_disc_insert),
 		.toc_clk(clk_sys),
-		.toc_we(toc_we),
-		.toc_wa(toc_wa),
-		.toc_wd(host_wdata),
-		.toc_ok(toc_ok),
+		.toc_we(toc_we | cue_we),
+		.toc_wa(cue_we ? cue_wa : toc_wa),
+		.toc_wd(cue_we ? cue_wd : host_wdata),
+		.toc_ok(toc_ok | cue_ok),
 		.hack_noseek(ctl_noseek),
 		.disc_ready(disc_ready),
 		.mount_fail(cdd_mount_fail),
@@ -866,6 +873,14 @@ module saturn_gb_top #(
 		.fill_sample(fill_sample), .diag(drive_diag), .log_event(cd_log_event), .log_entry(cd_log_entry),
         .stat_wait(cdd_stat_wait),
 		.stat_sectors(cdd_stat_sectors)
+	);
+
+	gb_cue_toc cue_toc (
+		.clk(clk_sys), .rst(reset),
+		.start(cue_start), .stb(cue_stb), .data(host_wdata), .rdy(cue_rdy), .stop(cue_stop),
+		.fin(cue_fin), .sectors(ring_sectors),
+		.valid(cue_valid), .ok(cue_ok),
+		.toc_we(cue_we), .toc_wa(cue_wa), .toc_wd(cue_wd)
 	);
 
 	gb_cd_ring #(.RING_HOST_ADDR(32'h1050_0000), .FILE_ID(32'd0)) ring (
@@ -934,7 +949,7 @@ module saturn_gb_top #(
 			R_FILM:    reg_q = {15'd0, gb_film, film_skips};
 			R_FIX:     reg_q = {16'd0, fix_off};
 			R_V1L:     reg_q = gb_v1l;
-			R_RSEC:    reg_q = {8'd0, ring_sectors};
+			R_RSEC:    reg_q = {cue_ok, cue_valid, cue_loading, 5'd0, ring_sectors};   // GB-282: the cue sheet's state
 			R_CDST:    reg_q = {cdd_stat_wait, ring_err_cnt};
 			R_CDSEC:   reg_q = cdd_stat_sectors;
 			R_V1X0:    reg_q = gb_v1x[ 31:  0];   // rev2 r2.14: {late changes, late erases} carried out
@@ -1019,6 +1034,11 @@ module saturn_gb_top #(
 	always @(posedge clk_sys) begin
 		host_done       <= 0;
 		if (core_ce) cmd_disc_insert <= 0;
+		// GB-282: the image is mounted, its size is known: finish the table made from the cue sheet,
+		// unless the firmware gave one
+		cue_start <= 0; cue_stop <= 0; cue_stb <= 0; cue_fin <= 0;
+		ring_mounted_d <= ring_mounted;
+		if (ring_mounted && !ring_mounted_d && cue_valid && !toc_ok) cue_fin <= 1;
 
 		bk_change_d <= bk_change;
 		if (bk_change && !bk_change_d) sram_dirty <= 1;
@@ -1036,6 +1056,7 @@ module saturn_gb_top #(
 			dump_loading <= 0;
 			focused <= 0; boot_state <= B_IDLE; boot_wanted <= 0; toc_ok <= 0; swap_req <= 0;
 			boot_mounted <= 0; boot_error <= 0; fw_silent <= 0; probe_has_disc <= 0; boot_timer <= 0;
+			cue_loading <= 0; cue_taken <= 0;
 		end else begin
 			// CORE_RUN is acknowledged immediately: the firmware services commandCore
 			// only after run_core_command returns (10 ms notification timeout).
@@ -1072,6 +1093,7 @@ module saturn_gb_top #(
 						cmd_disc_insert <= 1; boot_state <= B_MOUNT; boot_timer <= 0;
 					end
 					B_SWAP: if (!ring_req && !core_cmd_done && !core_cmd_error) begin
+						cue_start <= 1;                              // the sheet was the old disc's
 						toc_ok <= 0; boot_state <= B_TOC; boot_timer <= 0;
 					end
 					B_IDLE: if (swap_req) begin
@@ -1118,12 +1140,14 @@ module saturn_gb_top #(
 						if (host_cmd[1] == 0) ;
 						else if (ctrl[0] || boot_state != B_IDLE) begin host_cmd_done <= 0; host_cmd_error <= 1; end
 						else if (host_cmd[1] >= 5 && host_cmd[1] <= 9) dump_loading <= 1;
+						else if (host_cmd[1] == CUE_FILE_ID) begin cue_loading <= 1; cue_start <= 1; end
 						else if (host_cmd[1] == 1) begin
 							bios_loaded <= 0; bios_writing <= 1; bios_bytes <= 0; setup_complete <= 0;
 						end
 					end
 					16'h0301: if (host_cmd[1] == 0) swap_req <= 1;   // new disc: table of contents, tray, mount
 					else if (host_cmd[1] >= 5 && host_cmd[1] <= 9) dump_loading <= 0;
+					else if (host_cmd[1] == CUE_FILE_ID) begin cue_loading <= 0; cue_stop <= cue_loading; end
                     else if (host_cmd[1] == 1) begin
 						bios_writing <= 0;
 						bios_loaded <= bios_writing && bios_bytes == 20'h80000 && host_cmd[2] == 32'h80000;
@@ -1149,7 +1173,12 @@ module saturn_gb_top #(
 
 			case (hst)
 				H_IDLE: if (host_enable && !host_done) begin
-					if (host_write && ((dump_loading && !sel_host_cmd && !sel_core_cmd) || sel_trace || sel_snd || (sel_mem && host_address[24]))) begin
+					if (host_write && cue_loading && !sel_host_cmd && !sel_core_cmd) begin
+						// GB-282: four bytes of the cue sheet, wherever the firmware writes them; the next
+						// word waits until the reader has taken these
+						if (!cue_taken) begin cue_stb <= 1; cue_taken <= 1; end
+						else if (cue_rdy && !cue_stb) begin host_done <= 1; cue_taken <= 0; end
+					end else if (host_write && ((dump_loading && !sel_host_cmd && !sel_core_cmd) || sel_trace || sel_snd || (sel_mem && host_address[24]))) begin
                         // Ignore old dump payloads, but keep FILE_WRITE_END command words writable.
                         host_done <= 1;
                     end else if (sel_diag || sel_trace || sel_snd) begin

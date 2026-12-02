@@ -11,14 +11,45 @@ things I have not seen: a graphics glitch, a film that flickers, a game that doe
 games listed in [What works and what does not](#what-works-and-what-does-not), not with the Saturn library. The
 ones I tested all run.
 
-**It runs on rev2. There is no rev4 build**, because I only have rev2 consoles and I cannot promise something I
-have never seen running. It should be possible, and the section [Rev4](#rev4) says what somebody with a rev4 has to
-do.
+**It runs on rev2 and, from v0.4.0, on rev4.** I only have rev2 consoles, so the rev4 build was tested by Toady M
+on his console, not by me. The section [Rev4](#rev4) says what was done and what was measured.
 
-**It needs my firmware**, [Retro Bub firmware](https://github.com/florin-byte/retrobub-firmware) v0.6.0 or newer.
-It does not work with the stock firmware; [Why my firmware](#why-my-firmware) explains the reason.
+**Which firmware you need depends on the zip:**
+
+- the rev4 zip works with the official Game Bub firmware, 1.0.3 or newer. Each game has to be one `.bin` with its
+  `.cue`, see [Preparing your games](#preparing-your-games-official-firmware).
+- the rev2 zip needs my firmware, [Retro Bub firmware](https://github.com/florin-byte/retrobub-firmware) v0.6.0 or
+  newer, the same as before.
+
+[The two firmwares](#the-two-firmwares) explains the difference.
 
 If you only want to play, take the zip from the [releases](../../releases), you don't need to build anything.
+
+## New in v0.4.0
+
+**The core runs on rev4, with the official firmware.** Before the first game, Toady M ran a memory test core for
+me on his rev4, cold and after 15 minutes, so I knew the memory reads correctly at the speed the Saturn needs. Then
+he tried the core itself: games start and saves work.
+
+**The core reads the `.cue` by itself now.** Until now it needed my firmware, because a Saturn disc is a list of
+tracks, data and audio, and the official firmware does not know how to read that list from the `.cue` and give it to
+the core. So I put an automaton in the core that does it: the official firmware loads the `.cue` next to the `.bin`
+you picked, the automaton reads it line by line, finds every track and where it starts, and builds the table of
+contents the Saturn asks for. It is a state machine, not a processor, and it needs no new firmware. The price is
+that the disc has to be one `.bin` file, because the official firmware can open only one.
+[Preparing your games](#preparing-your-games-official-firmware) shows how to get there from any image you have.
+
+What the official firmware does not have, so it is missing on rev4:
+
+- Next disc. For a game on more than one disc you start the other disc from the menu, like a new game.
+- The Saturn's clock is not set from the console's clock.
+- The copy of the save file (`backup.sav.bak`) that my firmware keeps.
+
+**For rev2 nothing changes if you use my firmware.** The rev2 build is the v0.3.0 core plus the new `.cue` reader,
+which sleeps when my firmware gives the list of tracks. I tested it with Virtua Fighter Remix and Mega Man X4, not
+with the whole list again. If v0.3.0 works for you on rev2, you don't need this one.
+
+Thank you, Toady M!
 
 ## New in v0.3.0
 
@@ -66,7 +97,7 @@ Thank you, minuitfranck!
 
 ## What works and what does not
 
-Tested on my rev2:
+Tested on my rev2, with my firmware:
 
 - The BIOS, with its CD player.
 - Disc images as `.cue` + `.bin` (one `.bin` for the whole disc or one per track), a single `.bin`, or `.iso`.
@@ -76,6 +107,9 @@ Tested on my rev2:
 - The Saturn's clock is set from the console's clock every time the core starts.
 - NTSC and PAL games, each at its own speed.
 - Changing the disc from the menu (Next disc).
+
+Tested by Toady M on his rev4, with the official firmware: games start from one `.bin` with its `.cue`, and saves
+work. He told me about two games by name, Mega Man X4 and Shining the Holy Ark. I do not have his full list.
 
 Games I tested: Daytona USA, Die Hard Arcade, Dragon Force, Duke Nukem 3D, Saturn Bomberman, Sega Touring Car
 Championship, Virtua Cop 2, Virtua Fighter, Croc: Legend of the Gobbos, Earthworm Jim, Baku Baku Animal, Bust-A-Move
@@ -95,16 +129,39 @@ Not supported:
 
 Known problems:
 
+- **The sound in films skips sometimes.** In the intro film of Mega Man X4 the sound stops for a moment and comes
+  back, like a scratched CD, a few times during the film. Toady M heard it on rev4 (also in Shining the Holy Ark)
+  and I hear the same on rev2, so it is not about the board or the firmware. The picture stays fine and the game
+  itself is not affected. I measured the disc side on my console: the data comes from the card in time, so the
+  cause is somewhere else in the core. I do not know it yet.
+- On rev4 with the official firmware: no Next disc, the clock is not set, and I have not tested an `.iso` or a
+  `.bin` without a `.cue`.
+- On rev4 the core uses all 135 block RAMs of the FPGA. It fits, but there is no room left.
 - The RAM cartridges (1M and 4M) are in the menu and their map is fixed, but I have not tested a game that needs
   one with this build.
 - I have not tested the second pad, and I have not tested the dock and HDMI with this core.
-- On MiSTer two SDRAM modules are recommended for this core. The rev2 has one chip, so here the work RAM, both video
+- On MiSTer two SDRAM modules are recommended for this core. Here it uses one chip (the rev4 has two, but they share
+  the same wires, so the second one does not help), so the work RAM, both video
   memories, the sound memory, the CD buffer and the BIOS share it, each with its own time slot. That works in the
   games I tried, but it is the first place I would look if a game misbehaves.
 
 If a game does not work, please tell me which one and what happens. That is how the list above gets shorter.
 
 ## Install
+
+Take the zip for your console. The two zips are not the same: the bitstream is built for the board and the small
+`.json` files are written for the firmware.
+
+On rev4, with the official firmware (1.0.3 or newer):
+
+1. Copy the folder from the zip to the SD card as `cores/Retro-Bub.Saturn/` (`core.json`, `files.json`,
+   `settings.json` and `saturn-gamebub_rev4.bit`).
+2. Put a Saturn BIOS in the same folder, named `bios.bin` (512 KB). It is not included.
+3. Put your games on the card, for example in `roms/saturn/`, each one as a `.bin` and a `.cue` with the same name
+   in the same folder. See [Preparing your games](#preparing-your-games-official-firmware).
+4. Start the core and pick the `.bin`. The `.cue` next to it is loaded by itself.
+
+On rev2, with my firmware:
 
 1. Install [Retro Bub firmware](https://github.com/florin-byte/retrobub-firmware) v0.6.0 or newer.
 2. Copy the folder from the zip to the SD card as `cores/Retro-Bub.Saturn/` (`core.json`, `files.json`,
@@ -116,7 +173,44 @@ If a game does not work, please tell me which one and what happens. That is how 
 You can also start the core without a disc, to get to the BIOS.
 
 The saves are in `cores/Retro-Bub.Saturn/backup.sav`. It is the console's internal memory, so it is one file for all
-the games, like on a real Saturn. The firmware keeps the previous version next to it as `backup.sav.bak`.
+the games, like on a real Saturn. My firmware keeps the previous version next to it as `backup.sav.bak`.
+
+## Preparing your games (official firmware)
+
+With the official firmware a game has to be two files with the same name, in the same folder:
+
+```
+Game.bin    the whole disc in one file
+Game.cue    the list of tracks
+```
+
+It is the standard format, nothing of mine.
+
+Most images you find have one `.bin` per track (`Game (Track 1).bin`, `Game (Track 2).bin`, ...). They have to be
+joined into one. You can do it with `chdman`, which comes with MAME, in two steps. Run them in the game's folder and
+write the result to a new folder, so the original `.cue` is not overwritten:
+
+```
+chdman createcd -i "Game.cue" -o "Game.chd"
+chdman extractcd -i "Game.chd" -o "out/Game.cue" -ob "out/Game.bin"
+```
+
+Copy `out/Game.cue` and `out/Game.bin` to the card. The `.chd` was only a step in between, you can delete it.
+
+If your image is already a `.chd`, the second command alone is enough. If it already is one `.bin` and one `.cue`,
+you don't have to do anything.
+
+I checked this with Mega Man X4: three track files in, one `.bin` and a `.cue` with three tracks out, and that is
+the image I tested the core with.
+
+What the core's `.cue` reader accepts:
+
+- one `FILE` line. A `.cue` with more than one `.bin` is refused, and the game does not start.
+- tracks with 2352-byte sectors: `MODE1/2352`, `MODE2/2352` and `AUDIO`. This is what the commands above write.
+- `INDEX 00` and `INDEX 01` lines. `PREGAP` and `POSTGAP` lines are refused.
+- up to 99 tracks, and a `.cue` file of up to 16 KB.
+
+With my firmware none of this is needed: it reads any `.cue`, with one `.bin` or many.
 
 ## Buttons
 
@@ -132,7 +226,8 @@ Z. Use it for games that need the shoulders more than X and Z.
 
 ## Settings
 
-- Next disc: mounts the next disc image from the same folder, in name order, for games on more than one disc.
+- Next disc: mounts the next disc image from the same folder, in name order, for games on more than one disc. Only
+  with my firmware; the rev4 zip does not have this row.
 - Region: Auto (from the disc) / Japan / Asia NTSC / North America / Brazil / Korea / Asia PAL / Europe.
 - Cartridge: None / DRAM 1M / DRAM 4M / DRAM 6M DEV / Backup. Backup is the save cartridge, kept in
   `cartridge.sav`. Not tested, see above.
@@ -152,58 +247,66 @@ Z. Use it for games that need the shoulders more than X and Z.
 - RAM-H cache: 64 KB / 32 KB, 64 KB by default. 32 KB is the size of v0.2.0. Leave it at 64 KB.
 - Reset.
 
-## Why my firmware
+## The two firmwares
 
-The stock firmware gives a core a file: it copies it to the core at start, or it lets the core read pieces of one
+The official firmware gives a core a file: it copies it to the core at start, or it lets the core read pieces of one
 file while the game runs. A Saturn disc is more than one file. A `.cue` describes tracks, data and audio, in one or
 many `.bin` files, with gaps between them, and the console asks for it by position on the disc, not by position in a
 file.
 
-So in my firmware the disc is the firmware's job (`firmware/handheld/src/core/disc.rs`, `files_disc.rs`):
+In my firmware the disc is the firmware's job (`firmware/handheld/src/core/disc.rs`, `files_disc.rs`):
 
 - It reads the `.cue`, opens the `.bin` files and gives the core one disc, sector by sector, whatever the files look
   like. An `.iso` with 2048-byte sectors gets the sync, header and error correction bytes a real disc has.
 - It gives the core the table of contents (tracks, where each starts, which are audio) with a new request,
   `DISC_GET_TOC`.
 - It changes the disc while the game runs (Next disc).
+- It sets the Saturn's clock and keeps a copy of the save file.
 
-The core asks for these with `"disc": true` in `files.json` and with that request, and the stock firmware knows
-neither. Putting all of it in the FPGA instead was not an option here: the Saturn already fills the chip (124 of
-135 block RAMs, 86% of the LUTs).
+The core asks for these with `"disc": true` and `"rtc"` in its `.json` files and with that request, and the official
+firmware knows none of them.
+
+In v0.3.0 I wrote here that putting this in the FPGA was not an option, because the Saturn already fills the chip.
+For the whole list that is still true, but for the table of contents I was wrong. Jeremy's PlayStation core reads
+the `.cue` with a small processor inside the FPGA, and that does not fit next to the Saturn (it needs 5 block RAMs).
+A `.cue` is simple text though, so a state machine is enough: `fpga/vendor/saturn_mister/gb/gb_cue_toc.sv`, about
+350 LUTs and no block RAM. The official firmware already knows how to load a second file that has the same name as
+the game with another extension, and that is how the `.cue` gets to the core. What stays out is the part a state
+machine cannot do: opening many `.bin` files. That is why the disc has to be one `.bin`.
+
+The two sets of `.json` files are in `metadata/` (my firmware) and `metadata/stock-firmware/` (the official one).
+If both the firmware and the `.cue` reader have a table of contents, the firmware's one is used.
 
 ## Rev4
 
-There is no rev4 bitstream, and this is not a formality. Bringing the core up on rev2 took many rounds on the real
-console, and I do not have a rev4 to do the same. What I can give is the list of what has to change and how to
-check it. If you try it, I am glad to help.
+I do not have a rev4. The build exists because Toady M offered to test, and we did it step by step.
 
-What I know:
+What is different on rev4, and what I changed:
 
-- The FPGA is the same and the rev4 has the SRAM the core uses for the VDP1 frame buffers.
-- The SDRAM chip is the same type (W9825G6KH-6). The rev4 has two on one bus; the core needs one and the framework
-  keeps the other off.
-- Jeremy's PlayStation core runs the SDRAM at 101.6 MHz on rev4. This core runs it at 114.6 MHz.
+- The SDRAM chip is the same type (W9825G6KH-6), but there are two on one bus. The core uses one and the framework
+  keeps the other off. The check in `saturn_checks.tcl` now accepts 38 SDRAM pins (rev2) or 40 (rev4).
+- The SDRAM pins are on another side of the FPGA, so the region that keeps the SDRAM controller next to its pins
+  is now one file per board: `saturn_pblock_rev2.xdc` and `saturn_pblock_rev4.xdc`.
+- The pins that talk to the console's processor (SPI) are on another side too. In the first rev4 build that block
+  was spread over the whole chip and its timing failed by 0.278 ns. It got its own region in
+  `saturn_pblock_rev4.xdc`, and then timing closed.
+- The menu layer of the rev4 screen is bigger and takes 3 more block RAMs, so the core is at 135 of 135.
+- `SaturnCore.scala` accepts rev2 and rev4.
 
-What has to change:
+What was measured on Toady M's console, with a memory test core at the Saturn's SDRAM speed (114.6 MHz): the memory
+reads correctly when the SDRAM clock is 3.01 to 8.44 ns late, the same cold and after 15 minutes. The core uses 210
+degrees, 5.09 ns, which leaves 2.08 ns below and 3.35 ns above. On rev2 the window is 3.45 to 8.49 ns. The SRAM the
+core uses for the VDP1 frame buffers passed the same test.
 
-1. `fpga/src/main/scala/net/gamebub/core/saturnshell/SaturnCore.scala` stops the build for any board but rev2
-   (`require(boardRev == 2, ...)`).
-2. `fpga/vendor/saturn_mister/gb/saturn.xdc` checks that there are exactly 38 SDRAM pins; the rev4 has 40 (two chip
-   selects, two clock enables).
-3. The same file keeps the SDRAM controller in a region next to the rev2 pins (`pb_saturn_sdram`). On rev4 the
-   SDRAM pins are on another side of the chip, so the region has to move there.
-4. Timing has to close again. On rev2 it does with 0.138 ns to spare, with the options in [Build](#build).
+What was tested on his console with the core itself: see
+[What works and what does not](#what-works-and-what-does-not).
 
-What has to be checked on the console:
+What nobody has checked yet on rev4: the dock and HDMI, the RAM cartridges, the second pad, and my firmware with
+this core.
 
-- The phase of the SDRAM clock (`sdramPhaseDegrees = 210` in `SaturnCore.scala`). On rev2 the window in which the
-  memory reads correctly was measured, 3.45 to 8.49 ns, and 210 degrees (5.09 ns) is inside it. The traces of the
-  rev4 board are different and so is its window. The phase can be moved while the core runs (the fine phase shift of
-  the MMCM, `ps_en` / `ps_incdec` in `saturn_gb_top.sv`), which is how to look for it.
-- Then the BIOS, a game with CD audio, and the picture on the rev4 screen in the 320 and 352 pixel modes.
-
-For that work, build with `DIAG=1` (a parameter of `saturn_gb_top.sv`): it adds counters and a 4 KB status window
-at host address `0x400` that tell what the core is doing when the screen stays black.
+If the screen stays black on a rev4, build with `DIAG=1` (a parameter of `saturn_gb_top.sv`): it adds counters and a
+4 KB status window at host address `0x400` that tell what the core is doing. The phase of the SDRAM clock can be
+moved while the core runs (the fine phase shift of the MMCM, `ps_en` / `ps_incdec` in `saturn_gb_top.sv`).
 
 ## Build
 
@@ -221,17 +324,25 @@ after routing), and run the direct flow:
 vivado -mode batch -source scripts/rev2/vivado_direct_build.tcl -tclargs dist/vivado/saturn-gamebub_rev2 out saturn
 ```
 
-With `set_param general.maxThreads 8` before it, a build takes about 45 minutes. The result of the released build:
-setup slack +0.138 ns, hold slack +0.020 ns, 124 of 135 block RAMs. The margin is small, so a different Vivado
-version may need another try.
+For rev4 use `--target gamebub_rev4` and the folder `dist/vivado/saturn-gamebub_rev4/`.
+
+With `set_param general.maxThreads 8` before it, a build takes about 45 minutes. The results of the released builds:
+
+| | setup slack | hold slack | block RAMs |
+| --- | --- | --- | --- |
+| rev2 | +0.008 ns | +0.051 ns | 132 of 135 |
+| rev4 | +0.017 ns | +0.017 ns | 135 of 135 |
+
+The margin is small, so a different Vivado version may need another try.
 
 `fpga/vendor/saturn_mister/rtl/` is Saturn_MiSTer at commit `964714a`, unchanged. My changes to it are copies in
 `fpga/vendor/saturn_mister/gb169/patched/` (listed in `inventory.json` there), and the Game Bub side (the SDRAM
 schedule, the memory arbiter, the CD drive that talks to the firmware, video, the top) is in
-`fpga/vendor/saturn_mister/gb/`. `gb169/NOTES.md` has the details of the Vivado port. Two test benches are in the repo, under
+`fpga/vendor/saturn_mister/gb/`. `gb169/NOTES.md` has the details of the Vivado port. Three test benches are in the repo, under
 `fpga/vendor/saturn_mister/gb/tests/`: `gb276/` (the SDRAM schedule at the pins, old against new, with the long
 read) and `gb279/` (the memory arbiter and the SDRAM controller with a CPU on the work RAM port; `run_mf.sh`
-there runs minuitfranck's VDP1 benches if you have them). The others are not here yet.
+there runs minuitfranck's VDP1 benches if you have them) and `gb282/` (the `.cue` reader against a reference
+written from the rules of my firmware: 261 sheets it must read and 13 it must refuse). The others are not here yet.
 
 The firmware in this repo is the same as in [retrobub-firmware](https://github.com/florin-byte/retrobub-firmware)
 v0.6.0.
@@ -239,6 +350,7 @@ v0.6.0.
 ## Thanks
 
 To srg320 and the MiSTer contributors for the Saturn core, to Eli Lipsitz for the Game Bub and its framework, to
+Toady M for testing on his rev4, to
 [minuitfranck](https://github.com/minuitfranck) for finding the film issue and the cause of the Virtua Cop 2 flicker, and for his changes listed in [New in v0.3.0](#new-in-v030) and [New in v0.2.0](#new-in-v020), to Jorge Cwik for the FX68K, and to everybody listed in [THIRD-PARTY.md](THIRD-PARTY.md).
 
 No games and no BIOS are included.
