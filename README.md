@@ -16,8 +16,10 @@ on his console, not by me. The section [Rev4](#rev4) says what was done and what
 
 **Which firmware you need depends on the zip:**
 
-- the rev4 zip works with the official Game Bub firmware, 1.0.3 or newer. Each game has to be one `.bin` with its
-  `.cue`, see [Preparing your games](#preparing-your-games-official-firmware).
+- the rev4 zip works with the official Game Bub firmware, 1.0.3 or newer. **Each game has to be one `.bin` for the
+  whole disc, with its `.cue` next to it. In the menu you pick the `.bin`; the `.cue` does not show up there, the
+  core loads it by itself.** An image with one `.bin` per track has to be joined first, see
+  [Preparing your games](#preparing-your-games-official-firmware).
 - the rev2 zip needs my firmware, [Retro Bub firmware](https://github.com/florin-byte/retrobub-firmware) v0.6.0 or
   newer, the same as before.
 
@@ -31,7 +33,8 @@ If you only want to play, take the zip from the [releases](../../releases), you 
 me on his rev4, cold and after 15 minutes, so I knew the memory reads correctly at the speed the Saturn needs. Then
 he tried the core itself: games start and saves work.
 
-**The core reads the `.cue` by itself now.** Until now it needed my firmware, because a Saturn disc is a list of
+**On the official firmware you pick the `.bin`, and the core reads the `.cue` next to it.**
+Until now it needed my firmware, because a Saturn disc is a list of
 tracks, data and audio, and the official firmware does not know how to read that list from the `.cue` and give it to
 the core. So I put an automaton in the core that does it: the official firmware loads the `.cue` next to the `.bin`
 you picked, the automaton reads it line by line, finds every track and where it starts, and builds the table of
@@ -100,8 +103,8 @@ Thank you, minuitfranck!
 Tested on my rev2, with my firmware:
 
 - The BIOS, with its CD player.
-- Disc images as `.cue` + `.bin` (one `.bin` for the whole disc or one per track), a single `.bin`, or `.iso`.
-  CD audio tracks play.
+- Disc images as `.cue` + `.bin`, a single `.bin`, or `.iso`. One `.bin` per track works only with my firmware; on
+  the official firmware the disc has to be one `.bin`. CD audio tracks play.
 - Sound.
 - The internal backup memory (saves), kept in a file on the card.
 - The Saturn's clock is set from the console's clock every time the core starts.
@@ -134,6 +137,9 @@ Known problems:
   and I hear the same on rev2, so it is not about the board or the firmware. The picture stays fine and the game
   itself is not affected. I measured the disc side on my console: the data comes from the card in time, so the
   cause is somewhere else in the core. I do not know it yet.
+- **The game shows its intro and then the Saturn's CD player comes up** (official firmware). You picked the `.bin`
+  of one track. Join the tracks into one `.bin`, see
+  [Preparing your games](#preparing-your-games-official-firmware).
 - On rev4 with the official firmware: no Next disc, the clock is not set, and I have not tested an `.iso` or a
   `.bin` without a `.cue`.
 - On rev4 the core uses all 135 block RAMs of the FPGA. It fits, but there is no room left.
