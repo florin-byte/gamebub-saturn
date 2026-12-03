@@ -1160,7 +1160,10 @@ module saturn_gb_top #(
 						// not send CORE_HALT. No live-save claim based on EN/save_hold.
 						ctrl[0] <= 0; boot_wanted <= 0;
 						host_cmd[0] <= host_cmd[1] == 2 ? 32'h10000 : host_cmd[1] == 3 ? 32'd4096 :
-                            host_cmd[1] == 4 && ctl_cart == 3'd5 ? 32'h100000 :
+                            // GB-307: the backup cartridge's megabyte is saved whatever cartridge is chosen
+                            // (Jeremy O'Brien's fix). With size 0 the official firmware left an empty
+                            // cartridge.sav and refused it at the next start (exact_size).
+                            host_cmd[1] == 4 ? 32'h100000 :
                             host_cmd[1] == 5 ? 32'h100000 : host_cmd[1] == 6 ? 32'h80000 :
                             host_cmd[1] == 7 ? 32'h5000 :
                             host_cmd[1] == 8 ? 32'h8040 : host_cmd[1] == 9 ? 32'h80000 : 0;   // GB-227 dumps

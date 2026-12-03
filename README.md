@@ -27,6 +27,20 @@ on his console, not by me. The section [Rev4](#rev4) says what was done and what
 
 If you only want to play, take the zip from the [releases](../../releases), you don't need to build anything.
 
+## New in v0.4.1
+
+**The "wrong size" error at the second start is fixed** (official firmware). After the first run the core left an
+empty `cartridge.sav` on the card, and at the next start the firmware refused it: "File Cartridge backup wrong
+size". Jeremy found it and sent the fix: the core now always saves the memory of the backup cartridge, 1 MB, also
+when no backup cartridge is chosen. Thank you, Jeremy!
+
+If you ran v0.4.0 with the official firmware, delete `cores/Retro-Bub.Saturn/cartridge.sav` once, because the empty
+file is still on the card. Your saves are in `backup.sav`, leave that one.
+
+With my firmware the error did not appear. What changes there: a `cartridge.sav` of 1 MB appears in the core folder.
+
+I tested the rev2 build on my console. The rev4 build is not tested yet.
+
 ## New in v0.4.0
 
 **The core runs on rev4, with the official firmware.** Before the first game, Toady M ran a memory test core for
