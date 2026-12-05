@@ -249,12 +249,23 @@ class HandheldTop[T <: Core](coreFactory: () => T, revision: Revision) extends M
       videoFilterOut := videoFilter.dataOut
       videoFilter.latency
     }
+    case Some(scaler: VideoFilterScalerV0) => {
+      // (The scan and the frame read are wired in the video section.)
+      scaler.clock := io.clock_av
+      scaler.reset := videoFilterReset
+      scaler.dataIn := videoFilterIn
+      videoFilterOut := scaler.dataOut
+      scaler.latency
+    }
     case Some(x) => throw new CoreException("Unknown 'videoFilter': " + x.getClass())
     case None => {
       videoFilterOut := videoFilterIn.convertTo(videoFilterOut)
       0
     }
   }
+  /** A filter that scales the frame itself ([[VideoFilterScalerV0]]). */
+  val videoFilterScaler: Option[VideoFilterScalerV0] =
+    core.getInterface("videoFilter").collect { case scaler: VideoFilterScalerV0 => scaler }
 
   // Video scaler (optional): aspect-correct scaling on rotated LCD panels.
   val videoScaler: Option[(VideoScalerV0, UInt)] = core.getInterface("videoScaler") match {
@@ -664,6 +675,15 @@ class HandheldTop[T <: Core](coreFactory: () => T, revision: Revision) extends M
     videoFilterIn := lcdScaler.map(m => Mux(scalerPixelSelected, m.io.pixel, framebufferRead)).getOrElse(framebufferRead)
     val framebufferColor = videoFilterOut
     videoFilterReset := reset_av
+    videoFilterScaler.foreach { scaler =>
+      // Driven by the HDMI / LCD scan below.
+      scaler.x := DontCare
+      scaler.y := DontCare
+      scaler.screenWidth := DontCare
+      scaler.screenHeight := DontCare
+      scaler.columnMajor := DontCare
+      scaler.hdmi := DontCare
+    }
 
     // Similar for overlay framebuffer.
     overlayFramebuffer.readPorts(0).enable := true.B
@@ -683,6 +703,11 @@ class HandheldTop[T <: Core](coreFactory: () => T, revision: Revision) extends M
 
     val framebufferInBounds = Wire(Bool())
     val overlayInBounds = Wire(Bool())
+    /** A scaler's frame read: the framebuffer pixel it names (it draws the border too: it is always "in bounds"). */
+    def scalerRead(scaler: VideoFilterScalerV0): Unit = {
+      framebufferReadAddress := (scaler.frameY * videoWidth.U + scaler.frameX)(framebufferReadAddress.getWidth - 1, 0)
+      framebufferInBounds := true.B
+    }
     val videoOutput = ColorRGB(8, 8, 8).make(r = 0, g = 0, b = 0)
     val darkenVideo = XpmCdcSingle(clock, controlVideoFilter.darken)
     when (framebufferInBounds) {
@@ -765,6 +790,16 @@ class HandheldTop[T <: Core](coreFactory: () => T, revision: Revision) extends M
         videoX < (videoOffsetX + (videoWidth * videoScale)).U &&
         videoY >= videoOffsetY.U &&
         videoY < (videoOffsetY + (videoHeight * videoScale)).U
+      videoFilterScaler.foreach { scaler =>
+        // Row by row; the position runs `latency` pixels ahead along the row.
+        scaler.x := videoX + scaler.latency.U
+        scaler.y := videoY
+        scaler.screenWidth := screenWidth.U
+        scaler.screenHeight := screenHeight.U
+        scaler.columnMajor := false.B
+        scaler.hdmi := true.B
+        scalerRead(scaler)
+      }
 
       // Scale overlay
       val overlayScale = (screenWidth / overlayWidth).min(screenHeight / overlayHeight)
@@ -820,6 +855,45 @@ class HandheldTop[T <: Core](coreFactory: () => T, revision: Revision) extends M
           framebufferReadAddress := m.io.fbReadAddress
           framebufferInBounds := m.io.inBounds
         }
+      }
+
+      /**
+       * The screen pixel `ahead` pixels ahead of the driver's along its scan
+       * line, in 10-bit (wrapping) coordinates (before the display offset),
+       * so that the first pixels of a line are asked for from its blanking.
+       *
+       * The driver's counter is only as wide as its line's pixels need (9
+       * bits for 480), so in the blanking before a line it wraps through
+       * values of the line's own pixels (451-511 on the rev 4 LCD): from the
+       * end of a line (a value past its pixels) to the next one's first
+       * pixel (0), it counts as negative, so that what is asked for in the
+       * blanking falls outside the screen.
+       */
+      def scanAhead(ahead: Int): (UInt, UInt) = {
+        val lineX = dpiDriverIo.pixelX
+        val lineLength = if (revision.displayRotate) screenHeight else screenWidth
+        val pastLine = RegInit(true.B)
+        when (lineX >= lineLength.U) {
+          pastLine := true.B
+        } .elsewhen (lineX === 0.U) {
+          pastLine := false.B
+        }
+        val blanking = lineX >= lineLength.U || (pastLine && lineX =/= 0.U)
+        val lineX10 = Mux(blanking, lineX.pad(10) + (1024 - (1 << lineX.getWidth)).U, lineX.pad(10))
+        val aheadX = lineX10 + ahead.U
+        val x = if (revision.displayRotate) dpiDriverIo.pixelY else aheadX
+        val y = if (revision.displayRotate) aheadX else dpiDriverIo.pixelY
+        (x.pad(10), y.pad(10))
+      }
+      videoFilterScaler.foreach { scaler =>
+        val (x, y) = scanAhead(scaler.latency)
+        scaler.x := x + ((-revision.displayOffsetX) & 0x3FF).U
+        scaler.y := y
+        scaler.screenWidth := screenWidth.U
+        scaler.screenHeight := screenHeight.U
+        scaler.columnMajor := revision.displayRotate.B
+        scaler.hdmi := false.B
+        scalerRead(scaler)
       }
 
       // Scale overlay

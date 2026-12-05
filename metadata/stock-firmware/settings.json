@@ -128,131 +128,111 @@
     },
     {
       "id": 8,
-      "label": "Scaler filter",
-      "address": "0x4",
-      "mask": "0xffff3fff",
+      "label": "Aspect Ratio",
+      "address": "0x54",
+      "mask": "0xffffff3f",
       "type": "list",
-      "default": "0x4000",
+      "default": "0x0",
       "items": [
         {
-          "label": "Integer",
+          "label": "4:3",
           "value": "0x0"
         },
         {
-          "label": "Sharp Bilinear",
-          "value": "0x4000"
+          "label": "4:3 Integer",
+          "value": "0x40"
+        },
+        {
+          "label": "Integer",
+          "value": "0x80"
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "label": "Interpolation",
+      "address": "0x54",
+      "mask": "0xffffffdf",
+      "type": "list",
+      "default": "0x20",
+      "items": [
+        {
+          "label": "Nearest",
+          "value": "0x0"
         },
         {
           "label": "Bilinear",
-          "value": "0x8000"
+          "value": "0x20"
         }
       ]
     },
     {
-      "id": 9,
-      "label": "Film fix",
-      "address": "0x20",
-      "mask": "0xfffff7ff",
+      "id": 17,
+      "label": "Scanlines",
+      "address": "0x54",
+      "mask": "0xfffffffc",
       "type": "list",
-      "default": "0x0",
+      "default": "0x2",
       "items": [
         {
-          "label": "On",
+          "label": "Off",
           "value": "0x0"
         },
         {
-          "label": "Off",
-          "value": "0x800"
-        }
-      ]
-    },
-    {
-      "id": 11,
-      "label": "Late VDP1 requests",
-      "address": "0x4c",
-      "mask": "0xfffffffe",
-      "type": "list",
-      "default": "0x0",
-      "items": [
-        {
-          "label": "On",
-          "value": "0x0"
-        },
-        {
-          "label": "Off",
+          "label": "50%",
           "value": "0x1"
+        },
+        {
+          "label": "75%",
+          "value": "0x2"
+        },
+        {
+          "label": "100%",
+          "value": "0x3"
         }
       ]
     },
     {
-      "id": 12,
-      "label": "Fast VDP1 drawing",
-      "address": "0x4c",
-      "mask": "0xfffff0ff",
+      "id": 18,
+      "label": "CRT Mask",
+      "address": "0x54",
+      "mask": "0xfffffff3",
       "type": "list",
-      "default": "0x0",
+      "default": "0x4",
       "items": [
-        {
-          "label": "On",
-          "value": "0x0"
-        },
         {
           "label": "Off",
-          "value": "0xf00"
+          "value": "0x0"
+        },
+        {
+          "label": "25%",
+          "value": "0x4"
+        },
+        {
+          "label": "50%",
+          "value": "0x8"
+        },
+        {
+          "label": "75%",
+          "value": "0xc"
         }
       ]
     },
     {
-      "id": 13,
-      "label": "VDP1 start wait",
-      "address": "0x4c",
-      "mask": "0xffffbfff",
+      "id": 19,
+      "label": "Mask Type",
+      "address": "0x54",
+      "mask": "0xffffffef",
       "type": "list",
-      "default": "0x0",
+      "default": "0x10",
       "items": [
         {
-          "label": "On",
+          "label": "RGB Stripes",
           "value": "0x0"
         },
         {
-          "label": "Off",
-          "value": "0x4000"
-        }
-      ]
-    },
-    {
-      "id": 14,
-      "label": "Long RAM read",
-      "address": "0x4c",
-      "mask": "0xffffefff",
-      "type": "list",
-      "default": "0x0",
-      "items": [
-        {
-          "label": "On",
-          "value": "0x0"
-        },
-        {
-          "label": "Off",
-          "value": "0x1000"
-        }
-      ]
-    },
-    {
-      "id": 15,
-      "label": "RAM-H cache",
-      "address": "0x20",
-      "mask": "0xffff3fff",
-      "type": "list",
-      "default": "0x0",
-      "items": [
-        {
-          "label": "64 KB",
-          "value": "0x0"
-        },
-        {
-          "label": "32 KB",
-          "value": "0xc000"
+          "label": "Magenta/Green",
+          "value": "0x10"
         }
       ]
     }
