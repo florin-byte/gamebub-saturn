@@ -5,10 +5,11 @@ import chisel3.util._
 import net.gamebub.framework.Core
 import net.gamebub.framework.interface._
 import platform.handheld.HandheldTop
-import xilinx.{MMCM, BUFG, BUFGCE}
+import xilinx.{MMCM, BUFG, BUFGCE, XpmCdcHandshake}
 import lib.audio.AudioRateAdapter
+import lib.video.Crt
 
-/** Saturn integration for GameBub rev2. */
+/** Saturn integration for GameBub rev2 and rev4. */
 class SaturnCore extends Module with Core {
   // GB-192 routed STA at 245 deg: sdram_dq setup -0.303 ns, hold +1.488 ns.
   // 210 deg (5.09 ns) balances both (~+0.55/+0.64 ns) and lies inside the
@@ -18,15 +19,17 @@ class SaturnCore extends Module with Core {
   private val period = 1.0 / 59.83
   private val displayDivider = (vco / ClocksV0.getClockDisplayHz(period)._1).floor.toInt
   private val boardRev = HandheldTop.argRevision.toInt
+  private val useCrtFilter = boardRev == 4
   val io = IO(new Bundle {
     val clocks = new ClocksV0(57291667, (vco / displayDivider).toInt, 206250000)
     val video = new VideoV0(352, 240, 6, 6, 6, period, framePeriodSlow = Some(1.0 / 49.92))
-    val videoScaler = new VideoScalerV0(for {
+    val videoScaler = if (!useCrtFilter) Some(new VideoScalerV0(for {
       pal <- Seq(false, true); h <- Seq(224, 240); w <- Seq(320, 352)
     // rev2 (Retro Bub r2.10): saturn_video.sv centers the picture in the 352x240 raster (a TV shows the
     // whole raster), so each mode's window is the middle of it.
     } yield VideoScalerV0.Mode((352 - w) / 2, (240 - h) / 2, w, h,
-      if (pal) (if (w == 320) 1.105 else 1.037) else (if (w == 320) 64.0/70 else 6.0/7)))
+      if (pal) (if (w == 320) 1.105 else 1.037) else (if (w == 320) 64.0/70 else 6.0/7)))) else None
+    val videoFilter = if (useCrtFilter) Some(new VideoFilterScalerV0(6, 6, 6, SaturnVideoFilter.Latency)) else None
     val audio = new AudioV0()
     val host = new HostV0()
     val input = new InputExtendedV0(numSlots = 2)
@@ -119,8 +122,46 @@ class SaturnCore extends Module with Core {
   io.sram.oeN := shell.io.sram_oe_n
   io.sram.weN := shell.io.sram_we_n
 
-  io.videoScaler.mode := shell.io.video_mode
-  io.videoScaler.filter := shell.io.video_filter
+  io.videoScaler.foreach { vs =>
+    vs.mode := shell.io.video_mode
+    vs.filter := shell.io.video_filter
+  }
+  io.videoFilter.foreach { vf =>
+    // Latch the completed frame's resolution mode on vblank rising edge.
+    val shownMode = RegInit(0.U(3.W))
+    when (shell.io.video_vblank && !RegNext(shell.io.video_vblank, false.B)) {
+      shownMode := shell.io.video_mode
+    }
+    val systemClock = clock
+    val filterSettings = Wire(new Bundle {
+      val crt = new Crt.Settings
+      val video = new SaturnVideoFilter.Settings
+      val v240 = Bool()
+      val h352 = Bool()
+    })
+    filterSettings.crt := shell.io.video_crt(5, 0).asTypeOf(new Crt.Settings)
+    filterSettings.video.aspect := shell.io.video_crt(7, 6)
+    filterSettings.v240 := shownMode(1)
+    filterSettings.h352 := shownMode(0)
+    withClockAndReset(vf.clock, vf.reset) {
+      val filter = Module(new SaturnVideoFilter)
+      val settings = XpmCdcHandshake.continuous(systemClock, filterSettings)
+      filter.io.crt := settings.crt
+      filter.io.settings := settings.video
+      filter.io.h352 := settings.h352
+      filter.io.v240 := settings.v240
+      filter.io.x := vf.x
+      filter.io.y := vf.y
+      filter.io.screenWidth := vf.screenWidth
+      filter.io.screenHeight := vf.screenHeight
+      filter.io.columnMajor := vf.columnMajor
+      filter.io.hdmi := vf.hdmi
+      vf.frameX := filter.io.frameX
+      vf.frameY := filter.io.frameY
+      filter.io.dataIn := vf.dataIn
+      vf.dataOut := filter.io.dataOut
+    }
+  }
   io.video.data.r := shell.io.video_r(7, 2)
   io.video.data.g := shell.io.video_g(7, 2)
   io.video.data.b := shell.io.video_b(7, 2)

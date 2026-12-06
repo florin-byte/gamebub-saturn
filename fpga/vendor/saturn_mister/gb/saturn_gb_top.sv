@@ -97,6 +97,7 @@ module saturn_gb_top #(
 	// video: one video_de pulse per pixel, VID_W per line, VID_H lines per frame
 	output [2:0] video_mode,
     output [1:0] video_filter,
+	output [7:0] video_crt,
 	output reg [ 7:0] video_r,
 	output reg [ 7:0] video_g,
 	output reg [ 7:0] video_b,
@@ -173,9 +174,11 @@ module saturn_gb_top #(
 	                 R_AREA = 10'h010, R_PSH = 10'h011,
 	                 R_FILM = 10'h012,  // rev2 r2.12, read only: {film flag, frames left out for a film}
 	                 R_FIX  = 10'h013,  // rev2 r2.13: [0] = 1: VDP1 late change / erase requests are left to wait (as r2.12); r2.15: [8]-[11] = 1: F1-F4 off, [14] = 1: the start wait off
-	                 R_V1L  = 10'h014;  // rev2 r2.13, read only: the VDP1's counts of late requests (VDP1.sv GB_V1L)
+	                 R_V1L  = 10'h014,  // rev2 r2.13, read only: the VDP1's counts of late requests (VDP1.sv GB_V1L)
+	                 R_CRT  = 10'h015;  // rev4 CRT filter + aspect (0x54): [1:0] scanlines, [3:2] mask, [4] mask pattern, [5] blur, [7:6] aspect
 
 	reg  [19:0] ctrl;
+	reg  [ 7:0] crt_cfg;
 	reg  [31:0] rtc_lo, rtc_hi;
 	reg         rtc_x;
 	reg  [12:0] pad_ovr;
@@ -949,6 +952,7 @@ module saturn_gb_top #(
 			R_FILM:    reg_q = {15'd0, gb_film, film_skips};
 			R_FIX:     reg_q = {16'd0, fix_off};
 			R_V1L:     reg_q = gb_v1l;
+			R_CRT:     reg_q = {24'd0, crt_cfg};
 			R_RSEC:    reg_q = {cue_ok, cue_valid, cue_loading, 5'd0, ring_sectors};   // GB-282: the cue sheet's state
 			R_CDST:    reg_q = {cdd_stat_wait, ring_err_cnt};
 			R_CDSEC:   reg_q = cdd_stat_sectors;
@@ -1046,6 +1050,7 @@ module saturn_gb_top #(
 		if (reset) begin
 			hst <= H_IDLE; hp_req <= 0; h_second <= 0;
 			ctrl <= 20'h47748;                                    // region auto, time_set, core held
+			crt_cfg <= 8'h36;                                     // 4:3, bilinear, MG mask 25%, scanlines 75%
 			rtc_lo <= '0; rtc_hi <= '0; rtc_x <= 0;
 			pad_ovr <= '0; dbg_en <= 16'h07FF; fix_off <= 16'd0;
 			core_res[0] <= '0; core_res[1] <= '0; core_res[2] <= '0;
@@ -1227,6 +1232,7 @@ module saturn_gb_top #(
 								R_DBG:  dbg_en  <= host_wdata[15:0];
 								R_PSH:  ps_tgt  <= host_wdata[7:0];
 								R_FIX:  fix_off <= host_wdata[15:0];
+								R_CRT:  crt_cfg <= host_wdata[7:0];
 								default: ;
 							endcase
 						end
@@ -1277,6 +1283,7 @@ module saturn_gb_top #(
         .de(capture_de),.hblank(video_hblank),.vblank(video_vblank),.mode(video_mode),
         .bad_line(video_bad_line),.bad_frame(video_bad_frame),.frames(video_frames));
     assign video_filter=ctrl[15:14];
+    assign video_crt=crt_cfg;
     assign film_show=~video_vblank;
 
 	// ================================================================ unused

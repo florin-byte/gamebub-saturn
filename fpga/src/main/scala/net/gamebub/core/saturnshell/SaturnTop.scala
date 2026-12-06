@@ -58,6 +58,7 @@ class SaturnTop(width: Int, height: Int) extends ExtModule(Map("VID_W" -> IntPar
     val sram_dq_dir = Output(Bool())
     val video_mode = Output(UInt(3.W))
     val video_filter = Output(UInt(2.W))
+    val video_crt = Output(UInt(8.W))
     val video_r = Output(UInt(8.W))
     val video_g = Output(UInt(8.W))
     val video_b = Output(UInt(8.W))
