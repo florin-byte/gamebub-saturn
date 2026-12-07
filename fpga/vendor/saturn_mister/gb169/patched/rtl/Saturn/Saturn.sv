@@ -180,6 +180,7 @@ module Saturn
 , output [15:0] GB_VDP1F, output [95:0] GB_SPC, output [31:0] GB_SPR
 , output GB_FILM, input GB_FILM_SHOW
 , input GB_LATE_EN, output [31:0] GB_V1L   // rev2 r2.13: VDP1, late manual change / erase requests
+, input GB_V2LATE_EN                       // VDP2: late V-blank SCYN2/3 and generalized NBG0 film handover
 );
 
 	bit BREAK;
@@ -919,7 +920,7 @@ module Saturn
 	
 	VDP2 VDP2
 	(
-        .GB_DIAG(GB_VIDEO), .GB_VW(GB_VDP2W), .GB_FILM(GB_FILM), .FILM_SHOW(GB_FILM_SHOW), .GB_SPC(GB_SPC), .GB_SPR(GB_SPR),
+        .GB_DIAG(GB_VIDEO), .GB_VW(GB_VDP2W), .GB_FILM(GB_FILM), .FILM_SHOW(GB_FILM_SHOW), .GB_V2LATE_EN(GB_V2LATE_EN), .GB_SPC(GB_SPC), .GB_SPR(GB_SPR),
 		.CLK(CLK),
 		.RST_N(RST_N),
 		.CE_R(SYS_CE_R),

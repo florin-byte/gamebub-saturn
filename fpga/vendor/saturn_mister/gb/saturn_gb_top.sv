@@ -172,7 +172,7 @@ module saturn_gb_top #(
 	                 R_GID0 = 10'h00C, R_GID1 = 10'h00D, R_GID2 = 10'h00E, R_GID3 = 10'h00F,
 	                 R_AREA = 10'h010, R_PSH = 10'h011,
 	                 R_FILM = 10'h012,  // rev2 r2.12, read only: {film flag, frames left out for a film}
-	                 R_FIX  = 10'h013,  // rev2 r2.13: [0] = 1: VDP1 late change / erase requests are left to wait (as r2.12); r2.15: [8]-[11] = 1: F1-F4 off, [14] = 1: the start wait off
+	                 R_FIX  = 10'h013,  // rev2 r2.13: [0] = 1: VDP1 late change / erase requests are left to wait (as r2.12); r2.15: [8]-[11] = 1: F1-F4 off, [14] = 1: the start wait off; [15] = 1: VDP2 late V-blank fix off
 	                 R_V1L  = 10'h014;  // rev2 r2.13, read only: the VDP1's counts of late requests (VDP1.sv GB_V1L)
 
 	reg  [19:0] ctrl;
@@ -416,7 +416,7 @@ module saturn_gb_top #(
 	wire [31:0] gb_resets,gb_video;
 	wire [767:0] gb_arb;
 	Saturn #(.RAMH_SLOW(1)) saturn (
-        .GB_MSH(gb_msh), .GB_SSH(gb_ssh), .GB_SCU(gb_scu), .GB_SMPC(gb_smpc), .GB_RESETS(gb_resets), .GB_VIDEO(gb_video), .GB_CDLOSS(gb_cdloss), .GB_VDP1F(gb_vdp1f), .GB_LATE_EN(~fix_off[0]), .GB_V1L(gb_v1l), .GB_FILM(gb_film), .GB_FILM_SHOW(film_show), .GB_SPC(gb_spc), .GB_SPR(gb_spr), .GB_SCSP(gb_scsp), .GB_VDP2W(gb_vdp2w),
+        .GB_MSH(gb_msh), .GB_SSH(gb_ssh), .GB_SCU(gb_scu), .GB_SMPC(gb_smpc), .GB_RESETS(gb_resets), .GB_VIDEO(gb_video), .GB_CDLOSS(gb_cdloss), .GB_VDP1F(gb_vdp1f), .GB_LATE_EN(~fix_off[0]), .GB_V2LATE_EN(~fix_off[15]), .GB_V1L(gb_v1l), .GB_FILM(gb_film), .GB_FILM_SHOW(film_show), .GB_SPC(gb_spc), .GB_SPR(gb_spr), .GB_SCSP(gb_scsp), .GB_VDP2W(gb_vdp2w),
 		.CLK(clk_core),
 		.RST_N(~rst_sys),
 		.EN(~ctl_hold),
