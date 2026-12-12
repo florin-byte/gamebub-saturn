@@ -131,6 +131,7 @@ module VDP2 (
 , output reg [90:0] GB_VW   // GB-232 probe: {toggle, VRAM_WA[18:1], VRAM_WE[7:0], VRAM_D[63:0]} at each VRAM write commit
 , output GB_FILM       // rev2 r2.12: a VRAM bank of a 16.7M-color bitmap is the CPU's (see FILM_BMP); for the capture
 , input  FILM_SHOW     // rev2 r2.12: the capture sends this frame to the screen
+, input  GB_V2LATE_EN  // late V-blank SCYN2/3 and generalized NBG0 film handover fix
 );
 	
 	//H 427/455
@@ -674,14 +675,121 @@ module VDP2 (
 	wire FILM_CA1 = REGS.RAMCTL.VRAMD ? (FILM_BMP & (REGS.CYCA1L == 16'hEEEE) & (REGS.CYCA1U == 16'hEEEE)) : FILM_CA0;
 	wire FILM_CB0 = FILM_BMP & (REGS.CYCB0L == 16'hEEEE) & (REGS.CYCB0U == 16'hEEEE);
 	wire FILM_CB1 = REGS.RAMCTL.VRBMD ? (FILM_BMP & (REGS.CYCB1L == 16'hEEEE) & (REGS.CYCB1U == 16'hEEEE)) : FILM_CB0;
+
+	// Generalized NBG0 film handover (non-16.7M modes, e.g. 32,768-color bitmap or cell mode,
+	// and NBG0 temporary disable during V-blank VRAM upload):
+	// - Tracks each VRAM sub-bank that actively served VCP_N0CH (excluding RBG0/RBG1 banks).
+	// - If VCP_N0CH is removed from an active NBG0 bank while N0ON=1, asserts GB_FILM to hold
+	//   the previous clean frame and, on FILM_SHOW frames, restores that bank's previous CYC pattern.
+	// - If NBG0 (N0ON && N0PRIN!=0) is temporarily turned off across frame start after a recent
+	//   early-active 0->1 recovery while also having started ON recently (so H-blank splits never trigger),
+	//   asserts GB_FILM to drop the half-blank overrun frame.
+	function automatic bit FilmHasVcp(input bit [31:0] cyc, input bit [3:0] code, input bit hires);
+		bit hi4, lo4;
+		hi4 = (cyc[31:28] == code) | (cyc[27:24] == code) | (cyc[23:20] == code) | (cyc[19:16] == code);
+		lo4 = (cyc[15:12] == code) | (cyc[11: 8] == code) | (cyc[ 7: 4] == code) | (cyc[ 3: 0] == code);
+		return hires ? hi4 : (hi4 | lo4);
+	endfunction
+	function automatic bit [3:0] FilmPickVcp(input bit [31:0] cyc, input bit [2:0] t);
+		case (t)
+			3'd0: return cyc[31:28];
+			3'd1: return cyc[27:24];
+			3'd2: return cyc[23:20];
+			3'd3: return cyc[19:16];
+			3'd4: return cyc[15:12];
+			3'd5: return cyc[11: 8];
+			3'd6: return cyc[ 7: 4];
+			3'd7: return cyc[ 3: 0];
+		endcase
+	endfunction
+
+	wire [31:0] EFF_CYC [4];
+	assign EFF_CYC[0] = {REGS.CYCA0L, REGS.CYCA0U};
+	assign EFF_CYC[1] = REGS.RAMCTL.VRAMD ? {REGS.CYCA1L, REGS.CYCA1U} : {REGS.CYCA0L, REGS.CYCA0U};
+	assign EFF_CYC[2] = {REGS.CYCB0L, REGS.CYCB0U};
+	assign EFF_CYC[3] = REGS.RAMCTL.VRBMD ? {REGS.CYCB1L, REGS.CYCB1U} : {REGS.CYCB0L, REGS.CYCB0U};
+
+	wire [3:0] FILM_RBG_BANK;
+	assign FILM_RBG_BANK[0] = (REGS.RAMCTL.RDBSA0 != 2'b00) && RSxREG[0].ON;
+	assign FILM_RBG_BANK[1] = ((REGS.RAMCTL.VRAMD ? REGS.RAMCTL.RDBSA1 : REGS.RAMCTL.RDBSA0) != 2'b00) && RSxREG[0].ON;
+	assign FILM_RBG_BANK[2] = ((REGS.RAMCTL.RDBSB0 != 2'b00) && RSxREG[0].ON) || RSxREG[1].ON;
+	assign FILM_RBG_BANK[3] = (((REGS.RAMCTL.VRBMD ? REGS.RAMCTL.RDBSB1 : REGS.RAMCTL.RDBSB0) != 2'b00) && RSxREG[0].ON) || RSxREG[1].ON;
+
+	wire [3:0] FILM_HAS_N0CH;
+	assign FILM_HAS_N0CH[0] = FilmHasVcp(EFF_CYC[0], VCP_N0CH, HRES[1]);
+	assign FILM_HAS_N0CH[1] = FilmHasVcp(EFF_CYC[1], VCP_N0CH, HRES[1]);
+	assign FILM_HAS_N0CH[2] = FilmHasVcp(EFF_CYC[2], VCP_N0CH, HRES[1]);
+	assign FILM_HAS_N0CH[3] = FilmHasVcp(EFF_CYC[3], VCP_N0CH, HRES[1]);
+
+	wire [3:0] FILM_HAS_N0PN;
+	assign FILM_HAS_N0PN[0] = FilmHasVcp(EFF_CYC[0], VCP_N0PN, HRES[1]);
+	assign FILM_HAS_N0PN[1] = FilmHasVcp(EFF_CYC[1], VCP_N0PN, HRES[1]);
+	assign FILM_HAS_N0PN[2] = FilmHasVcp(EFF_CYC[2], VCP_N0PN, HRES[1]);
+	assign FILM_HAS_N0PN[3] = FilmHasVcp(EFF_CYC[3], VCP_N0PN, HRES[1]);
+
+	bit [31:0] PREV_CYC [4];
+	bit [ 3:0] N0_SEEN [4];
+	bit [ 3:0] N0_MISS [4];
+	bit [ 3:0] N0_SEEN_FR;
+	bit [ 3:0] N0_MISS_FR;
+	bit        FILM_VIS_OLD;
+	bit [ 3:0] N0_START_ON;
+	bit [ 3:0] N0_LATE_ON;
+	bit        N0_VIS_START;
+	bit        N0_VIS_OLD;
+	bit        N0_LATE_FR;
+	wire       FILM_N0_VIS = REGS.BGON.N0ON && (REGS.PRINA.N0PRIN != 3'd0);
+
+	wire [3:0] PREV_HAS_CPU;
+	assign PREV_HAS_CPU[0] = FilmHasVcp(PREV_CYC[0], VCP_CPU, HRES[1]);
+	assign PREV_HAS_CPU[1] = FilmHasVcp(PREV_CYC[1], VCP_CPU, HRES[1]);
+	assign PREV_HAS_CPU[2] = FilmHasVcp(PREV_CYC[2], VCP_CPU, HRES[1]);
+	assign PREV_HAS_CPU[3] = FilmHasVcp(PREV_CYC[3], VCP_CPU, HRES[1]);
+
+	wire [3:0] PREV_HAS_N0PN;
+	assign PREV_HAS_N0PN[0] = FilmHasVcp(PREV_CYC[0], VCP_N0PN, HRES[1]);
+	assign PREV_HAS_N0PN[1] = FilmHasVcp(PREV_CYC[1], VCP_N0PN, HRES[1]);
+	assign PREV_HAS_N0PN[2] = FilmHasVcp(PREV_CYC[2], VCP_N0PN, HRES[1]);
+	assign PREV_HAS_N0PN[3] = FilmHasVcp(PREV_CYC[3], VCP_N0PN, HRES[1]);
+
+	bit [3:0] N0_BM_BANKS;
+	always_comb begin
+		bit [1:0] b0, b1;
+		bit [3:0] m1, m2;
+		b0 = NSxREG[0].MP[7:6];
+		b1 = b0 + 2'd1;
+		m1 = 4'b0001 << b0;
+		m2 = m1 | (4'b0001 << b1);
+		case (NSxREG[0].CHCN)
+			3'd0:    N0_BM_BANKS = (NSxREG[0].BMSZ == 2'b11) ? m2 : m1;
+			3'd1:    N0_BM_BANKS = (NSxREG[0].BMSZ == 2'b00) ? m1 : (NSxREG[0].BMSZ == 2'b11) ? 4'b1111 : m2;
+			3'd2,
+			3'd3:    N0_BM_BANKS = (NSxREG[0].BMSZ == 2'b00) ? m2 : 4'b1111;
+			default: N0_BM_BANKS = 4'b1111;
+		endcase
+	end
+
+	wire [3:0] FILM_C = {FILM_CB1, FILM_CB0, FILM_CA1, FILM_CA0};
+	wire [3:0] HAND_C;
+	assign HAND_C[0] = GB_V2LATE_EN & REGS.BGON.N0ON & ~FILM_RBG_BANK[0] & (N0_SEEN[0] != 4'd0) & ~FILM_HAS_N0CH[0] & (NSxREG[0].BMEN ? N0_BM_BANKS[0] : (N0_MISS[0] != 4'd0)) & ~FILM_C[0];
+	assign HAND_C[1] = GB_V2LATE_EN & REGS.BGON.N0ON & ~FILM_RBG_BANK[1] & (N0_SEEN[1] != 4'd0) & ~FILM_HAS_N0CH[1] & (NSxREG[0].BMEN ? N0_BM_BANKS[1] : (N0_MISS[1] != 4'd0)) & ~FILM_C[1];
+	assign HAND_C[2] = GB_V2LATE_EN & REGS.BGON.N0ON & ~FILM_RBG_BANK[2] & (N0_SEEN[2] != 4'd0) & ~FILM_HAS_N0CH[2] & (NSxREG[0].BMEN ? N0_BM_BANKS[2] : (N0_MISS[2] != 4'd0)) & ~FILM_C[2];
+	assign HAND_C[3] = GB_V2LATE_EN & REGS.BGON.N0ON & ~FILM_RBG_BANK[3] & (N0_SEEN[3] != 4'd0) & ~FILM_HAS_N0CH[3] & (NSxREG[0].BMEN ? N0_BM_BANKS[3] : (N0_MISS[3] != 4'd0)) & ~FILM_C[3];
+	wire FILM_N0OFF = GB_V2LATE_EN & ~FILM_N0_VIS & (N0_START_ON != 4'd0) & (N0_LATE_ON != 4'd0);
+
 	// r2.12: the capture (saturn_video.sv) leaves out the frame that begins while a bank is the CPU's (GB_FILM),
 	// so that frame is never seen and the rule above is not needed for it: the bank is fetched all the same only
 	// in a frame that goes to the screen (FILM_SHOW). In a frame that is left out the CPU has the bank as before.
-	assign GB_FILM = FILM_CA0 | FILM_CA1 | FILM_CB0 | FILM_CB1;
+	assign GB_FILM = FILM_CA0 | FILM_CA1 | FILM_CB0 | FILM_CB1 | (|HAND_C) | FILM_N0OFF;
 	wire FILM_A0  = FILM_CA0 & FILM_SHOW;
 	wire FILM_A1  = FILM_CA1 & FILM_SHOW;
 	wire FILM_B0  = FILM_CB0 & FILM_SHOW;
 	wire FILM_B1  = FILM_CB1 & FILM_SHOW;
+	wire HAND_A0  = HAND_C[0] & FILM_SHOW;
+	wire HAND_A1  = HAND_C[1] & FILM_SHOW;
+	wire HAND_B0  = HAND_C[2] & FILM_SHOW;
+	wire HAND_B1  = HAND_C[3] & FILM_SHOW;
+	wire [2:0] VCP_T = CELLX[2:0] & {~HRES[1], 2'b11};
 	
 		bit [3:0] VCPA0; 
 		bit [3:0] VCPA1; 
@@ -711,11 +819,15 @@ module VDP2 (
 			T7: begin VCPA0 = REGS.CYCA0U[ 3: 0]; VCPA1 = REGS.RAMCTL.VRAMD ? REGS.CYCA1U[ 3: 0] : REGS.CYCA0U[ 3: 0]; 
 			          VCPB0 = REGS.CYCB0U[ 3: 0]; VCPB1 = REGS.RAMCTL.VRBMD ? REGS.CYCB1U[ 3: 0] : REGS.CYCB0U[ 3: 0]; end
 		endcase
-		// rev2: a film bank is fetched as if its pattern were 4444 4444
-		if (FILM_A0) VCPA0 = VCP_N0CH;
-		if (FILM_A1) VCPA1 = VCP_N0CH;
-		if (FILM_B0) VCPB0 = VCP_N0CH;
-		if (FILM_B1) VCPB1 = VCP_N0CH;
+		// rev2: a film bank is fetched as if its pattern were 4444 4444; generalized handover restores previous CYC
+		if (FILM_A0)      VCPA0 = VCP_N0CH;
+		else if (HAND_A0) VCPA0 = FilmPickVcp(PREV_CYC[0], VCP_T);
+		if (FILM_A1)      VCPA1 = VCP_N0CH;
+		else if (HAND_A1) VCPA1 = FilmPickVcp(PREV_CYC[1], VCP_T);
+		if (FILM_B0)      VCPB0 = VCP_N0CH;
+		else if (HAND_B0) VCPB0 = FilmPickVcp(PREV_CYC[2], VCP_T);
+		if (FILM_B1)      VCPB1 = VCP_N0CH;
+		else if (HAND_B1) VCPB1 = FilmPickVcp(PREV_CYC[3], VCP_T);
 		
 		RDBSA0 = REGS.RAMCTL.RDBSA0;
 		RDBSA1 = REGS.RAMCTL.VRAMD ? REGS.RAMCTL.RDBSA1 : REGS.RAMCTL.RDBSA0;
@@ -1046,9 +1158,102 @@ module VDP2 (
 	bit          VRAM_WRDY;
 	bit          VRAM_WLOCK;
 	// rev2 film banks: this slot fetches NBG0's bitmap from bank A / B; the fetch of the last dot gave way to a CPU access
-	wire         FILM_FETCH_A = (NBG_A0VA.CH | NBG_A1VA.CH) & ~NxCH_ADDR[0][18];
-	wire         FILM_FETCH_B = (NBG_B0VA.CH | NBG_B1VA.CH) &  NxCH_ADDR[0][18];
+	wire         FILM_FETCH_A = ((NBG_A0VA.CH && NBG_A0VA.Nx == 2'd0) || (NBG_A1VA.CH && NBG_A1VA.Nx == 2'd0)) & ~NxCH_ADDR[0][18];
+	wire         FILM_FETCH_B = ((NBG_B0VA.CH && NBG_B0VA.Nx == 2'd0) || (NBG_B1VA.CH && NBG_B1VA.Nx == 2'd0)) &  NxCH_ADDR[0][18];
+	wire         FILM_SAFE_A = !NBG_A0VA.PN && !RBG_A0VA.PN && !RBG_A0VA.CH && !RBG_A0VA.CT && !NBG_A0VA.VS &&
+	                           !NBG_A1VA.PN && !RBG_A1VA.PN && !RBG_A1VA.CH && !RBG_A1VA.CT && !NBG_A1VA.VS &&
+	                           (!NBG_A0VA.CH || NBG_A0VA.Nx == 2'd0) && (!NBG_A1VA.CH || NBG_A1VA.Nx == 2'd0);
+	wire         FILM_SAFE_B = !NBG_B0VA.PN && !RBG_B0VA.PN && !RBG_B0VA.CH && !RBG_B0VA.CT && !NBG_B0VA.VS &&
+	                           !NBG_B1VA.PN && !RBG_B1VA.PN && !RBG_B1VA.CH && !RBG_B1VA.CT && !NBG_B1VA.VS &&
+	                           (!NBG_B0VA.CH || NBG_B0VA.Nx == 2'd0) && (!NBG_B1VA.CH || NBG_B1VA.Nx == 2'd0);
+	wire         FILM_STEAL_A0 = FILM_A0 || (HAND_A0 && FILM_SAFE_A && (!PREV_HAS_CPU[0] || !FILM_FETCH_A));
+	wire         FILM_STEAL_A1 = FILM_A1 || (HAND_A1 && FILM_SAFE_A && (!PREV_HAS_CPU[1] || !FILM_FETCH_A));
+	wire         FILM_STEAL_B0 = FILM_B0 || (HAND_B0 && FILM_SAFE_B && (!PREV_HAS_CPU[2] || !FILM_FETCH_B));
+	wire         FILM_STEAL_B1 = FILM_B1 || (HAND_B1 && FILM_SAFE_B && (!PREV_HAS_CPU[3] || !FILM_FETCH_B));
 	bit          FILM_SKIP_A, FILM_SKIP_B;
+
+	always @(posedge CLK or negedge RST_N) begin
+		bit vis_rise, vis_fall;
+		if (!RST_N) begin
+			for (int i = 0; i < 4; i++) begin
+				PREV_CYC[i] <= 32'h0;
+				N0_SEEN[i] <= 4'd0;
+				N0_MISS[i] <= 4'd0;
+			end
+			N0_SEEN_FR <= 4'd0;
+			N0_MISS_FR <= 4'd0;
+			FILM_VIS_OLD <= 1'b0;
+			N0_START_ON <= 4'd0;
+			N0_LATE_ON <= 4'd0;
+			N0_VIS_START <= 1'b0;
+			N0_VIS_OLD <= 1'b0;
+			N0_LATE_FR <= 1'b0;
+		end else if (!RES_N) begin
+			for (int i = 0; i < 4; i++) begin
+				PREV_CYC[i] <= 32'h0;
+				N0_SEEN[i] <= 4'd0;
+				N0_MISS[i] <= 4'd0;
+			end
+			N0_SEEN_FR <= 4'd0;
+			N0_MISS_FR <= 4'd0;
+			FILM_VIS_OLD <= 1'b0;
+			N0_START_ON <= 4'd0;
+			N0_LATE_ON <= 4'd0;
+			N0_VIS_START <= 1'b0;
+			N0_VIS_OLD <= 1'b0;
+			N0_LATE_FR <= 1'b0;
+		end else begin
+			vis_rise = IS_VISIBLE_LINES && !FILM_VIS_OLD;
+			vis_fall = !IS_VISIBLE_LINES && FILM_VIS_OLD;
+			FILM_VIS_OLD <= IS_VISIBLE_LINES;
+			N0_VIS_OLD <= FILM_N0_VIS;
+
+			if (vis_rise) begin
+				N0_VIS_START <= FILM_N0_VIS;
+				if (FILM_N0_VIS) N0_START_ON <= 4'd8;
+				else if (N0_START_ON != 4'd0) N0_START_ON <= N0_START_ON - 4'd1;
+			end
+			if (IS_VISIBLE_LINES && (V_CNT < 9'd96) && !N0_VIS_START && FILM_N0_VIS && !N0_VIS_OLD) begin
+				N0_LATE_FR <= 1'b1;
+			end
+			if (vis_fall) begin
+				if (N0_LATE_FR) N0_LATE_ON <= 4'd8;
+				else if (N0_LATE_ON != 4'd0) N0_LATE_ON <= N0_LATE_ON - 4'd1;
+				N0_LATE_FR <= 1'b0;
+			end
+
+			if (IS_VISIBLE_LINES && DOT_CE_R) begin
+				for (int i = 0; i < 4; i++) begin
+					if (REGS.BGON.N0ON && !FILM_RBG_BANK[i] && FILM_HAS_N0CH[i]) begin
+						PREV_CYC[i] <= EFF_CYC[i];
+						N0_SEEN_FR[i] <= 1'b1;
+						N0_SEEN[i] <= 4'd8;
+					end
+					if (!NSxREG[0].BMEN && REGS.BGON.N0ON && !FILM_RBG_BANK[i] && !FILM_HAS_N0CH[i]) begin
+						if (NCH_FETCH && VA_PIPE[2].NxPN_FETCH[0] && NxPN_CYC[0] && (NxCH_ADDR[0][18:17] == i[1:0]))
+							N0_MISS_FR[i] <= 1'b1;
+						if (NPN_FETCH && PREV_HAS_N0PN[i] && !FILM_HAS_N0PN[i] && (NxPN_ADDR[0][18:17] == i[1:0]))
+							N0_MISS_FR[i] <= 1'b1;
+					end
+				end
+			end
+			if (vis_fall) begin
+				for (int i = 0; i < 4; i++) begin
+					if (!REGS.BGON.N0ON || FILM_RBG_BANK[i]) begin
+						N0_SEEN[i] <= 4'd0;
+						N0_MISS[i] <= 4'd0;
+					end else begin
+						if (N0_SEEN_FR[i]) N0_SEEN[i] <= 4'd8;
+						else if (N0_SEEN[i] != 4'd0) N0_SEEN[i] <= N0_SEEN[i] - 4'd1;
+						if (N0_MISS_FR[i]) N0_MISS[i] <= 4'd8;
+						else if (N0_MISS[i] != 4'd0) N0_MISS[i] <= N0_MISS[i] - 4'd1;
+					end
+					N0_SEEN_FR[i] <= 1'b0;
+					N0_MISS_FR[i] <= 1'b0;
+				end
+			end
+		end
+	end
 	always @(posedge CLK or negedge RST_N) begin
 		bit DTEN_N_OLD,CS_N_OLD;
 		bit VRAMA_ALLOW,VRAMB_ALLOW;
@@ -1255,7 +1460,7 @@ module VDP2 (
 					end
 					// rev2 film bank: the CPU has every slot of it. While the beam is in the bank, a CPU access takes the place of
 					// the fetch of that dot (the dot shows the last word read), but never of two dots in a row.
-					if ((VRAM_WA[17] ? FILM_A1 : FILM_A0) && VRAM_WRITE_PEND && !VRAM_WA[18] && !VRAM_WRITE_PEND_CLR && !(FILM_FETCH_A && FILM_SKIP_A)) begin
+					if ((VRAM_WA[17] ? FILM_STEAL_A1 : FILM_STEAL_A0) && VRAM_WRITE_PEND && !VRAM_WA[18] && !VRAM_WRITE_PEND_CLR && !(FILM_FETCH_A && FILM_SKIP_A)) begin
 						FILM_SKIP_A <= FILM_FETCH_A;
 						VRAMA0_A <= {VRAM_WA[17:2],1'b0};
 						VRAMA_D <= VRAM_D;
@@ -1263,7 +1468,7 @@ module VDP2 (
 						VRAMA0_RD <= 0;
 						VRAMA1_RD <= 0;
 						VRAM_WRITE_PEND_CLR = 1;
-					end else if ((FILM_A0 || FILM_A1) && VRAM_READ_PEND && (VRAMA0_READ || VRAMA1_READ) && !VRAM_WRITE_PEND && !(FILM_FETCH_A && FILM_SKIP_A)) begin
+					end else if ((FILM_STEAL_A0 || FILM_STEAL_A1) && VRAM_READ_PEND && (VRAMA0_READ || VRAMA1_READ) && !VRAM_WRITE_PEND && !(FILM_FETCH_A && FILM_SKIP_A)) begin
 						FILM_SKIP_A <= FILM_FETCH_A;
 						VRAMA0_A <= {1'b0,VRAM_RA[16:1]};
 						VRAMA1_A <= {     VRAM_RA[16:1]};
@@ -1348,7 +1553,7 @@ module VDP2 (
 					end
 					// rev2 film bank: the CPU has every slot of it. While the beam is in the bank, a CPU access takes the place of
 					// the fetch of that dot (the dot shows the last word read), but never of two dots in a row.
-					if ((VRAM_WA[17] ? FILM_B1 : FILM_B0) && VRAM_WRITE_PEND && VRAM_WA[18] && !VRAM_WRITE_PEND_CLR && !(FILM_FETCH_B && FILM_SKIP_B)) begin
+					if ((VRAM_WA[17] ? FILM_STEAL_B1 : FILM_STEAL_B0) && VRAM_WRITE_PEND && VRAM_WA[18] && !VRAM_WRITE_PEND_CLR && !(FILM_FETCH_B && FILM_SKIP_B)) begin
 						FILM_SKIP_B <= FILM_FETCH_B;
 						VRAMB0_A <= {VRAM_WA[17:2],1'b0};
 						VRAMA_D <= VRAM_D;   // the write data of both banks goes out on RA_D (top level: din_b = VDP2_RA_D)
@@ -1357,7 +1562,7 @@ module VDP2 (
 						VRAMB0_RD <= 0;
 						VRAMB1_RD <= 0;
 						VRAM_WRITE_PEND_CLR = 1;
-					end else if ((FILM_B0 || FILM_B1) && VRAM_READ_PEND && (VRAMB0_READ || VRAMB1_READ) && !VRAM_WRITE_PEND && !(FILM_FETCH_B && FILM_SKIP_B)) begin
+					end else if ((FILM_STEAL_B0 || FILM_STEAL_B1) && VRAM_READ_PEND && (VRAMB0_READ || VRAMB1_READ) && !VRAM_WRITE_PEND && !(FILM_FETCH_B && FILM_SKIP_B)) begin
 						FILM_SKIP_B <= FILM_FETCH_B;
 						VRAMB0_A <= {1'b0,VRAM_RA[16:1]};
 						VRAMB1_A <= {     VRAM_RA[16:1]};
@@ -1727,8 +1932,22 @@ module VDP2 (
 		bit          LS_RD;
 		bit          N2;
 		bit          SCYN_UPD[4];
+		bit  [ 1: 0] SCYN_LATE;
+		bit  [ 1: 0] SCYN_WVB;
+		bit  [ 1: 0] SCYN_WACT;
+		bit          SCYN_WR_OLD;
+		bit  [ 7: 0] SCYN_A_OLD;
+		bit          SCYN_VIS_OLD;
+		bit          SCYN_WR_EDGE;
+		bit          SCYN_IN_ACT;
 		
 		if (!RST_N) begin
+			SCYN_LATE <= 2'b00;
+			SCYN_WVB <= 2'b00;
+			SCYN_WACT <= 2'b00;
+			SCYN_WR_OLD <= 1'b0;
+			SCYN_A_OLD <= 8'd0;
+			SCYN_VIS_OLD <= 1'b0;
 			// synopsys translate_off
 			NX <= '{4{'0}};
 			NSX <= '{4{'0}};
@@ -1739,6 +1958,16 @@ module VDP2 (
 			// synopsys translate_on
 		end
 		else begin
+			SCYN_WR_OLD <= (REG_SEL && !WE_N && !DTEN_N && !REQ_N);
+			SCYN_A_OLD <= A[8:1];
+			SCYN_VIS_OLD <= IS_VISIBLE_LINES;
+			SCYN_WR_EDGE = (REG_SEL && !WE_N && !DTEN_N && !REQ_N) && (!SCYN_WR_OLD || A[8:1] != SCYN_A_OLD);
+			SCYN_IN_ACT = IS_VISIBLE_LINES || (IS_LAST_LINE && (H_CNT >= LS_FETCH_START - 9'd2));
+			if (!RES_N || (!IS_VISIBLE_LINES && SCYN_VIS_OLD)) begin
+				SCYN_WVB <= 2'b00;
+				SCYN_WACT <= 2'b00;
+				if (!RES_N) SCYN_LATE <= 2'b00;
+			end
 			if (DOT_CE_R || (DOT_CE_F & HRES[1])) begin
 				if (NPN_FETCH) begin
 					CX[0] <= CX[0] + LZMX[0];
@@ -1801,8 +2030,10 @@ module VDP2 (
 							
 							if (IS_LAST_LINE || SCYN_UPD[{1'b1,N2}])  begin NSY[{1'b1,N2}] <= NSxREG[{1'b1,N2}].SCY;
 							                                                NY[{1'b1,N2}]  <= (!DDI || ODD ? '0 : 19'h00100); end
-					      else                                      begin NY[{1'b1,N2}]  <= NY[{1'b1,N2}] + (!DDI ? 19'h00100 : 19'h00200); end
+					      else                                      begin if (SCYN_LATE[N2]) NSY[{1'b1,N2}] <= NSxREG[{1'b1,N2}].SCY;
+					                                                      NY[{1'b1,N2}]  <= NY[{1'b1,N2}] + (!DDI ? 19'h00100 : 19'h00200); end
 							SCYN_UPD[{1'b1,N2}] <= 0;
+							SCYN_LATE[N2] <= 1'b0;
 						end
 						2'b10: begin
 							if (!NSxREG[{1'b0,N2}].LZMX)              begin LZMX[{1'b0,N2}] <= NSxREG[{1'b0,N2}].ZMX; end
@@ -1819,14 +2050,39 @@ module VDP2 (
 				end
 			end
 			
-			if (REG_SEL && !WE_N && !DTEN_N && !REQ_N) begin
+			// Late V-blank SCYN2/SCYN3 writes (single-SDRAM CPU overrun): if no write arrived during
+			// V-blank and the first write of the frame lands early in active display (V_CNT < 96),
+			// update NSY without resetting NY to 0 so NBG2/3 does not jump down by k scanlines.
+			if (SCYN_WR_EDGE) begin
 				case ({A[8:1],1'b0})
 //					9'h074: SCYN_UPD[0] <= 1;
 //					9'h076: SCYN_UPD[0] <= 1;
 //					9'h084: SCYN_UPD[1] <= 1;
 //					9'h086: SCYN_UPD[1] <= 1;
-					9'h092: SCYN_UPD[2] <= 1;
-					9'h096: SCYN_UPD[3] <= 1;
+					9'h092: begin
+						if (!SCYN_IN_ACT) begin
+							SCYN_WVB[0] <= 1'b1;
+							SCYN_UPD[2] <= 1'b1;
+						end else if (GB_V2LATE_EN && !SCYN_WVB[0] && !SCYN_WACT[0] && (!IS_VISIBLE_LINES || V_CNT < 9'd96)) begin
+							SCYN_WACT[0] <= 1'b1;
+							SCYN_LATE[0] <= 1'b1;
+						end else begin
+							SCYN_WACT[0] <= 1'b1;
+							SCYN_UPD[2] <= 1'b1;
+						end
+					end
+					9'h096: begin
+						if (!SCYN_IN_ACT) begin
+							SCYN_WVB[1] <= 1'b1;
+							SCYN_UPD[3] <= 1'b1;
+						end else if (GB_V2LATE_EN && !SCYN_WVB[1] && !SCYN_WACT[1] && (!IS_VISIBLE_LINES || V_CNT < 9'd96)) begin
+							SCYN_WACT[1] <= 1'b1;
+							SCYN_LATE[1] <= 1'b1;
+						end else begin
+							SCYN_WACT[1] <= 1'b1;
+							SCYN_UPD[3] <= 1'b1;
+						end
+					end
 					default:;
 				endcase
 			end
