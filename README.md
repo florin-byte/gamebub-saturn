@@ -27,6 +27,29 @@ on his console, not by me. The section [Rev4](#rev4) says what was done and what
 
 If you only want to play, take the zip from the [releases](../../releases), you don't need to build anything.
 
+## New in v0.5.0
+
+Two contributions from Jeremy (neutralinsomniac). Thank you, Jeremy!
+
+**A CRT look on rev4** ([#1](../../pull/1)). On rev4 the picture goes through a new filter: scanlines that depend on
+the brightness, an RGB or magenta / green mask, nearest or bilinear interpolation, on the LCD and on HDMI. It
+replaces the Scaler filter row with five rows: Aspect Ratio, Interpolation, Scanlines, CRT Mask and Mask Type. By
+default: 4:3, Bilinear, scanlines 75 %, mask 25 % Magenta / Green; set Scanlines and CRT Mask to Off for a plain
+picture. Jeremy tested it on his rev4. rev2 keeps its scaler, nothing changes there.
+
+To stay inside the firmware's limit of 16 settings, the rev4 menu no longer has the six switches of v0.2.0 and
+v0.3.0 (Film fix, Late VDP1 requests, Fast VDP1 drawing, VDP1 start wait, Long RAM read, RAM-H cache). They were
+all meant to be left on, and they are on.
+
+**Two picture glitches in Sakura Wars 2** ([#2](../../pull/2)), on both boards: the dialog box and the background
+that jumped up and down, and a flickering band at the top of the films that play behind the dialog frame. Both
+came from the game's work in the vertical blank running late on this core's single memory chip. Jeremy found them
+and tested the fix on rev4 with that game. On rev2 there is a new row, Late VDP2 writes (On by default), to turn
+the fix off.
+
+New bitstreams for both boards. The rev2 build is not tested on a console yet, and I have not tested the rev4
+build myself.
+
 ## New in v0.4.1
 
 **The "wrong size" error at the second start is fixed** (official firmware). After the first run the core left an
@@ -257,7 +280,9 @@ Z. Use it for games that need the shoulders more than X and Z.
 - Blur VDP1 mesh: blends the checkerboard "mesh" that games use for transparency.
 - Interlace: one field: for games in interlaced modes, shows one field instead of weaving the two.
 - Pad layout B (shoulders): see Buttons.
-- Scaler filter: Sharp Bilinear / Bilinear / Integer.
+- Scaler filter: Sharp Bilinear / Bilinear / Integer. rev2 only.
+- Aspect Ratio (4:3 / 4:3 Integer / Integer), Interpolation (Nearest / Bilinear), Scanlines (Off / 50% / 75% /
+  100%), CRT Mask (Off / 25% / 50% / 75%), Mask Type (RGB Stripes / Magenta/Green): the CRT filter, rev4 only.
 - Film fix: On / Off. On (the default) keeps the last good picture when a film frame is not ready in time. Off shows
   every frame as it is.
 - Late VDP1 requests, Fast VDP1 drawing, VDP1 start wait: On / Off, On by default. minuitfranck's three changes
@@ -265,6 +290,8 @@ Z. Use it for games that need the shoulders more than X and Z.
 - Long RAM read: On / Off, On by default. The CPU's work RAM is read a whole cache line at a time. Off is the
   behaviour of v0.2.0. Leave it on.
 - RAM-H cache: 64 KB / 32 KB, 64 KB by default. 32 KB is the size of v0.2.0. Leave it at 64 KB.
+- Late VDP2 writes: On / Off, On by default. The fix for Sakura Wars 2, see [New in v0.5.0](#new-in-v050).
+- Film fix and the five rows after it are in the rev2 menu only; on rev4 they are always on.
 - Reset.
 
 ## The two firmwares
@@ -310,7 +337,8 @@ What is different on rev4, and what I changed:
 - The pins that talk to the console's processor (SPI) are on another side too. In the first rev4 build that block
   was spread over the whole chip and its timing failed by 0.278 ns. It got its own region in
   `saturn_pblock_rev4.xdc`, and then timing closed.
-- The menu layer of the rev4 screen is bigger and takes 3 more block RAMs, so the core is at 135 of 135.
+- The menu layer of the rev4 screen is bigger and takes 3 more block RAMs, so the core is at 134.5 of 135 (135
+  before the CRT filter of v0.5.0 replaced the scaler).
 - `SaturnCore.scala` accepts rev2 and rev4.
 
 What was measured on Toady M's console, with a memory test core at the Saturn's SDRAM speed (114.6 MHz): the memory
@@ -350,8 +378,8 @@ With `set_param general.maxThreads 8` before it, a build takes about 45 minutes.
 
 | | setup slack | hold slack | block RAMs |
 | --- | --- | --- | --- |
-| rev2 | +0.008 ns | +0.051 ns | 132 of 135 |
-| rev4 | +0.017 ns | +0.017 ns | 135 of 135 |
+| rev2 | +0.031 ns | +0.017 ns | 132 of 135 |
+| rev4 | +0.009 ns | +0.024 ns | 134.5 of 135 |
 
 The margin is small, so a different Vivado version may need another try.
 
