@@ -2,11 +2,12 @@
   "files": [
     {
       "id": 0,
-      "label": "Disc cue/bin/iso",
+      "label": "Disc image",
       "extensions": [
         "cue",
         "bin",
-        "iso"
+        "iso",
+        "chd"
       ],
       "user_selected": true,
       "optional": true,

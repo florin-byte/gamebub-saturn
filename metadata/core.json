@@ -4,9 +4,9 @@
     "id": "Retro-Bub.Saturn",
     "name": "Sega Saturn",
     "author": "MiSTer, Florin",
-    "version": "0.5.0",
-    "description": "MiSTer Sega Saturn port for rev2: CD games from cue/bin/iso with audio tracks, backup memory saves. Needs Retro Bub firmware",
-    "release_date": "2026-12-12"
+    "version": "0.5.1",
+    "description": "MiSTer Sega Saturn port for rev2: CD games from cue/bin/iso/chd with audio tracks, backup memory saves. Needs Retro Bub firmware",
+    "release_date": "2026-12-15"
   },
   "rtc": {
     "address": "0x10"

@@ -21,11 +21,28 @@ on his console, not by me. The section [Rev4](#rev4) says what was done and what
   core loads it by itself.** An image with one `.bin` per track has to be joined first, see
   [Preparing your games](#preparing-your-games-official-firmware).
 - the rev2 zip needs my firmware, [Retro Bub firmware](https://github.com/florin-byte/retrobub-firmware) v0.6.0 or
-  newer, the same as before.
+  newer, the same as before. For CHD images it has to be v0.7.0 or newer.
 
 [The two firmwares](#the-two-firmwares) explains the difference.
 
 If you only want to play, take the zip from the [releases](../../releases), you don't need to build anything.
+
+## New in v0.5.1
+
+**CHD images, on rev2 with my firmware.** With [Retro Bub firmware](https://github.com/florin-byte/retrobub-firmware)
+v0.7.0 a game can be one `.chd` file instead of a `.cue` and its `.bin` files. The core itself is the one of v0.5.0;
+what changed is the firmware, and the core's `files.json` now lists `.chd`.
+
+The CHD has to be made with `chdman createcd` and its default settings (the codecs `cdlz`, `cdzl`, `cdfl`). Not read:
+Zstandard (`cdzs`) and a CHD that needs a parent. Opening one of those says why. I played Virtua Cop 2, Virtua Fighter
+2 and Saturn Bomberman from CHD on my rev2. Decoding a piece of the disc takes about 21 to 23 ms out of the 53 ms the
+drive has for it, so films and music play as from `.bin`.
+
+With firmware v0.6.0 the `.chd` files show up in the list but do not start; `.cue`, `.bin` and `.iso` work as before.
+
+The rev4 zip is the one of v0.5.0, unchanged: the official firmware does not read CHD.
+
+The repository also has a new test bench from Jeremy ([#3](../../pull/3)) for the Sakura Wars 2 fix of v0.5.0.
 
 ## New in v0.5.0
 
@@ -140,8 +157,8 @@ Thank you, minuitfranck!
 Tested on my rev2, with my firmware:
 
 - The BIOS, with its CD player.
-- Disc images as `.cue` + `.bin`, a single `.bin`, or `.iso`. One `.bin` per track works only with my firmware; on
-  the official firmware the disc has to be one `.bin`. CD audio tracks play.
+- Disc images as `.cue` + `.bin`, a single `.bin`, `.iso`, or `.chd`. One `.bin` per track and `.chd` work only with
+  my firmware; on the official firmware the disc has to be one `.bin`. CD audio tracks play.
 - Sound.
 - The internal backup memory (saves), kept in a file on the card.
 - The Saturn's clock is set from the console's clock every time the core starts.
@@ -158,8 +175,7 @@ The Atari Collection.
 
 Not supported:
 
-- **CHD images.** Convert them first: `chdman extractcd -i Game.chd -o Game.cue`. I tried to read them directly, but
-  the console does not have the free memory the decompression needs. Maybe later, done differently.
+- CHD images on the official firmware. Convert them first: `chdman extractcd -i Game.chd -o Game.cue -ob Game.bin`.
 - `.ccd` / `.img`, `.mds` / `.mdf` and `.m3u` lists.
 - Save states.
 - The 3D pad, the mouse, the light gun. There are digital pads: the console (or the first controller) on port 1 and
@@ -211,7 +227,8 @@ On rev2, with my firmware:
    `settings.json` and `saturn-gamebub_rev2.bit`).
 3. Put a Saturn BIOS in the same folder, named `bios.bin` (512 KB). It is not included.
 4. Put your disc images anywhere on the card, for example in `roms/saturn/`, each game in its own folder with its
-   `.cue` and `.bin` files. Start the core and pick the `.cue` (or the `.bin` / `.iso` if there is no `.cue`).
+   `.cue` and `.bin` files, or as one `.chd`. Start the core and pick the `.cue` (or the `.chd`, or the `.bin` /
+   `.iso` if there is no `.cue`).
 
 You can also start the core without a disc, to get to the BIOS.
 
@@ -303,8 +320,8 @@ file.
 
 In my firmware the disc is the firmware's job (`firmware/handheld/src/core/disc.rs`, `files_disc.rs`):
 
-- It reads the `.cue`, opens the `.bin` files and gives the core one disc, sector by sector, whatever the files look
-  like. An `.iso` with 2048-byte sectors gets the sync, header and error correction bytes a real disc has.
+- It reads the `.cue`, opens the `.bin` files (or decompresses a `.chd`) and gives the core one disc, sector by
+  sector, whatever the files look like. An `.iso` with 2048-byte sectors gets the sync, header and error correction bytes a real disc has.
 - It gives the core the table of contents (tracks, where each starts, which are audio) with a new request,
   `DISC_GET_TOC`.
 - It changes the disc while the game runs (Next disc).
