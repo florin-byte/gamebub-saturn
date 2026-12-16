@@ -22,6 +22,9 @@ on his console, not by me. The section [Rev4](#rev4) says what was done and what
   [Preparing your games](#preparing-your-games-official-firmware).
 - the rev2 zip needs my firmware, [Retro Bub firmware](https://github.com/florin-byte/retrobub-firmware) v0.6.0 or
   newer, the same as before. For CHD images it has to be v0.7.0 or newer.
+- the rev4-retrobub zip is for rev4 with my firmware, v0.7.0 or newer. It is the same rev4 core with the `.json`
+  files my firmware needs, so the disc can be a `.cue` with many `.bin` files or a `.chd`, as on rev2. I have no
+  rev4: nobody has run it yet.
 
 [The two firmwares](#the-two-firmwares) explains the difference.
 
@@ -29,7 +32,7 @@ If you only want to play, take the zip from the [releases](../../releases), you 
 
 ## New in v0.5.1
 
-**CHD images, on rev2 with my firmware.** With [Retro Bub firmware](https://github.com/florin-byte/retrobub-firmware)
+**CHD images, with my firmware.** With [Retro Bub firmware](https://github.com/florin-byte/retrobub-firmware)
 v0.7.0 a game can be one `.chd` file instead of a `.cue` and its `.bin` files. The core itself is the one of v0.5.0;
 what changed is the firmware, and the core's `files.json` now lists `.chd`.
 
@@ -40,7 +43,11 @@ drive has for it, so films and music play as from `.bin`.
 
 With firmware v0.6.0 the `.chd` files show up in the list but do not start; `.cue`, `.bin` and `.iso` work as before.
 
-The rev4 zip is the one of v0.5.0, unchanged: the official firmware does not read CHD.
+CHD is the firmware's work, not the board's, so it is the same on rev4: take `saturn-rev4-retrobub` (added on 16
+Dec), which is the rev4 core of v0.5.0 with the `.json` files for my firmware. With it rev4 also gets Next disc and
+the clock. I have no rev4, so this zip is not tested.
+
+The rev4 zip for the official firmware is the one of v0.5.0, unchanged: the official firmware does not read CHD.
 
 The repository also has a new test bench from Jeremy ([#3](../../pull/3)) for the Sakura Wars 2 fix of v0.5.0.
 
@@ -96,7 +103,8 @@ contents the Saturn asks for. It is a state machine, not a processor, and it nee
 that the disc has to be one `.bin` file, because the official firmware can open only one.
 [Preparing your games](#preparing-your-games-official-firmware) shows how to get there from any image you have.
 
-What the official firmware does not have, so it is missing on rev4:
+What the official firmware does not have, so it is missing on rev4 with it (with my firmware and the
+`saturn-rev4-retrobub` zip they are there):
 
 - Next disc. For a game on more than one disc you start the other disc from the menu, like a new game.
 - The Saturn's clock is not set from the console's clock.
@@ -220,11 +228,12 @@ On rev4, with the official firmware (1.0.3 or newer):
    in the same folder. See [Preparing your games](#preparing-your-games-official-firmware).
 4. Start the core and pick the `.bin`. The `.cue` next to it is loaded by itself.
 
-On rev2, with my firmware:
+On rev2 or rev4, with my firmware:
 
-1. Install [Retro Bub firmware](https://github.com/florin-byte/retrobub-firmware) v0.6.0 or newer.
+1. Install [Retro Bub firmware](https://github.com/florin-byte/retrobub-firmware) v0.6.0 or newer (v0.7.0 for the
+   rev4-retrobub zip and for CHD).
 2. Copy the folder from the zip to the SD card as `cores/Retro-Bub.Saturn/` (`core.json`, `files.json`,
-   `settings.json` and `saturn-gamebub_rev2.bit`).
+   `settings.json` and `saturn-gamebub_rev2.bit` or `saturn-gamebub_rev4.bit`).
 3. Put a Saturn BIOS in the same folder, named `bios.bin` (512 KB). It is not included.
 4. Put your disc images anywhere on the card, for example in `roms/saturn/`, each game in its own folder with its
    `.cue` and `.bin` files, or as one `.chd`. Start the core and pick the `.cue` (or the `.chd`, or the `.bin` /
@@ -338,7 +347,8 @@ A `.cue` is simple text though, so a state machine is enough: `fpga/vendor/satur
 the game with another extension, and that is how the `.cue` gets to the core. What stays out is the part a state
 machine cannot do: opening many `.bin` files. That is why the disc has to be one `.bin`.
 
-The two sets of `.json` files are in `metadata/` (my firmware) and `metadata/stock-firmware/` (the official one).
+The sets of `.json` files are in `metadata/` (rev2, my firmware), `metadata/rev4-retrobub/` (rev4, my firmware) and
+`metadata/stock-firmware/` (rev4, the official one).
 If both the firmware and the `.cue` reader have a table of contents, the firmware's one is used.
 
 ## Rev4
