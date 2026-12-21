@@ -16,15 +16,15 @@ on his console, not by me. The section [Rev4](#rev4) says what was done and what
 
 **Which firmware you need depends on the zip:**
 
-- the rev4 zip works with the official Game Bub firmware, 1.0.3 or newer. **Each game has to be one `.bin` for the
+- the folder `cores/Retro-Bub.Saturn` of the rev4 zip works with the official Game Bub firmware, 1.0.3 or newer. **Each game has to be one `.bin` for the
   whole disc, with its `.cue` next to it. In the menu you pick the `.bin`; the `.cue` does not show up there, the
   core loads it by itself.** An image with one `.bin` per track has to be joined first, see
   [Preparing your games](#preparing-your-games-official-firmware).
 - the rev2 zip needs my firmware, [Retro Bub firmware](https://github.com/florin-byte/retrobub-firmware) v0.6.0 or
   newer, the same as before. For CHD images it has to be v0.7.0 or newer.
-- the rev4-retrobub zip is for rev4 with my firmware, v0.7.0 or newer. It is the same rev4 core with the `.json`
-  files my firmware needs, so the disc can be a `.cue` with many `.bin` files or a `.chd`, as on rev2. I have no
-  rev4: nobody has run it yet.
+- the rev4 zip has a second folder, `retrobub-firmware/cores/Retro-Bub.Saturn`, for rev4 with my firmware, v0.7.0
+  or newer. It is the same rev4 core with the `.json` files my firmware needs, so the disc can be a `.cue` with many
+  `.bin` files or a `.chd`, as on rev2. I have no rev4: nobody has run it yet.
 
 [The two firmwares](#the-two-firmwares) explains the difference.
 
@@ -43,11 +43,13 @@ drive has for it, so films and music play as from `.bin`.
 
 With firmware v0.6.0 the `.chd` files show up in the list but do not start; `.cue`, `.bin` and `.iso` work as before.
 
-CHD is the firmware's work, not the board's, so it is the same on rev4: take `saturn-rev4-retrobub` (added on 16
-Dec), which is the rev4 core of v0.5.0 with the `.json` files for my firmware. With it rev4 also gets Next disc and
-the clock. I have no rev4, so this zip is not tested.
+CHD is the firmware's work, not the board's, so it is the same on rev4: take the folder
+`retrobub-firmware/cores/Retro-Bub.Saturn` of the rev4 zip, which is the rev4 core of v0.5.0 with the `.json` files
+for my firmware. With it rev4 also gets Next disc and the clock. I have no rev4, so this is not tested.
 
-The rev4 zip for the official firmware is the one of v0.5.0, unchanged: the official firmware does not read CHD.
+The folder `cores/Retro-Bub.Saturn` of the rev4 zip, for the official firmware, is the core of v0.5.0, unchanged: the
+official firmware does not read CHD. Until 21 Dec the two rev4 variants were two zips; now they are one zip with the
+same files.
 
 The repository also has a new test bench from Jeremy ([#3](../../pull/3)) for the Sakura Wars 2 fix of v0.5.0.
 
@@ -104,7 +106,7 @@ that the disc has to be one `.bin` file, because the official firmware can open 
 [Preparing your games](#preparing-your-games-official-firmware) shows how to get there from any image you have.
 
 What the official firmware does not have, so it is missing on rev4 with it (with my firmware and the
-`saturn-rev4-retrobub` zip they are there):
+`retrobub-firmware` folder of the rev4 zip they are there):
 
 - Next disc. For a game on more than one disc you start the other disc from the menu, like a new game.
 - The Saturn's clock is not set from the console's clock.
@@ -231,8 +233,8 @@ On rev4, with the official firmware (1.0.3 or newer):
 On rev2 or rev4, with my firmware:
 
 1. Install [Retro Bub firmware](https://github.com/florin-byte/retrobub-firmware) v0.6.0 or newer (v0.7.0 for the
-   rev4-retrobub zip and for CHD).
-2. Copy the folder from the zip to the SD card as `cores/Retro-Bub.Saturn/` (`core.json`, `files.json`,
+   rev4 and for CHD).
+2. Copy the folder from the zip (on rev4: `retrobub-firmware/cores/Retro-Bub.Saturn`) to the SD card as `cores/Retro-Bub.Saturn/` (`core.json`, `files.json`,
    `settings.json` and `saturn-gamebub_rev2.bit` or `saturn-gamebub_rev4.bit`).
 3. Put a Saturn BIOS in the same folder, named `bios.bin` (512 KB). It is not included.
 4. Put your disc images anywhere on the card, for example in `roms/saturn/`, each game in its own folder with its
